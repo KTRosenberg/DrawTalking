@@ -25,6 +25,8 @@ Intersection_Result erase_tool_moved(Input_Record* in, Thing* thing, vec3 world_
 Intersection_Result erase_tool_cancelled(Input_Record* in, Thing* thing, vec3 world_pos, vec2 canvas_pos, UI_Event* event, UI_Touch* touch, uint64 flags, void* info);
 Intersection_Result erase_tool_ended(Input_Record* in, Thing* thing, vec3 world_pos, vec2 canvas_pos, UI_Event* event, UI_Touch* touch, uint64 flags, void* info);
 
+bool Erase_Tool_Result_was_edited_without_deletion(const Intersection_Result* const result);
+
 }
 
 #endif /* erase_tool_hpp */

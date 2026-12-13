@@ -13,8 +13,13 @@
 #endif
 #import "Make_The_Thing-Swift.h"
 
+#if TARGET_OS_OSX
+#define SD_IMPLEMENTATION_MACOS
+#elif TARGET_OS_IOS
 #define SD_IMPLEMENTATION_IOS
+#endif
 #include "stratadraw_platform_apple.hpp"
+
 
 #import "sd_metal_renderer.h"
 #define MTT_CORE_PLATFORM_IMPLEMENTATION
@@ -125,7 +130,7 @@ typedef MTTViewController_Swift* const MTTVCSwiftRef;
 }
 
 - (void)windowDidMove:(NSNotification *)notification {
-    int BP = 0;
+
 }
 - (void)windowDidResize:(NSNotification *)notification {
     
@@ -139,9 +144,9 @@ typedef MTTViewController_Swift* const MTTVCSwiftRef;
     return YES;
 }
 
-- (BOOL) shouldAutorotate {
-    return NO;
-}
+
+
+
 
 #if MTT_PLATFORM != MTT_PLATFORM_TYPE_MACOS_DESKTOP
 -(NSUInteger)supportedInterfaceOrientations {
@@ -160,7 +165,7 @@ typedef MTTViewController_Swift* const MTTVCSwiftRef;
 
 
 #if MTT_PLATFORM != MTT_PLATFORM_TYPE_MACOS_DESKTOP
-- (ARSession*) ARSession_get {
+- (ARSession* _Nullable) ARSession_get {
     return self->_session;
 }
 
@@ -1030,8 +1035,8 @@ typedef MTTViewController_Swift* const MTTVCSwiftRef;
                 //exit_button.layer.zPosition = 9000000;
 #if MTT_PLATFORM != MTT_PLATFORM_TYPE_MACOS_DESKTOP
                 [exit_button addTarget:self action:@selector(exitWebBrowser:) forControlEvents:UIControlEventTouchDown];
-#else
-                [exit_button setAction:@selector(exitWebBrowser:)];
+
+                
 #endif
                 
                 {
@@ -2840,13 +2845,21 @@ static inline bool UI_secondary_button_is_down(UIEvent* event)
     
 }
 
+- (void) pencilInteraction:(UIPencilInteraction *)interaction didReceiveTap:(UIPencilInteractionTap *)tap {
 
-- (void) pencilInteractionDidTap:(UIPencilInteraction *) interaction {
     switch (UIPencilInteraction.preferredTapAction) {
     default: {
         Input_push_event(&(_core_platform.core.input.users[_userID]), {
             .state_type = UI_TOUCH_STATE_DOUBLE_TAP_PREFERRED,
-            .input_type = UI_TOUCH_TYPE_POINTER
+            .input_type = UI_TOUCH_TYPE_POINTER,
+            .pointer_info = {
+                .azimuth = tap.hoverPose.azimuthAngle,
+                .altitude_angle_radians = tap.hoverPose.altitudeAngle,
+                .azimuth_unit_vector = vec2_64(tap.hoverPose.azimuthUnitVector.dx, tap.hoverPose.azimuthUnitVector.dy)
+            },
+            .position = {(float32)tap.hoverPose.location.x, (float32)tap.hoverPose.location.y},
+            .z_position = tap.hoverPose.zOffset,
+            .timestamp = (float64)tap.timestamp
         });
         break;
     }
@@ -5523,30 +5536,38 @@ static inline bool UI_secondary_button_is_down(UIEvent* event)
         }
         
         
-        
-    
         UIPencilHoverPose* pose = [squeeze hoverPose];
-        uint32 flags = 0;
-        vec2 pos = m::vec2_zero();
         if (pose == nil) {
-            //MTT_print("%s\n", "pose is nil");
-        } else {
-            CGPoint pose_location = [pose location];
-            pos.x = pose_location.x;
-            pos.y = pose_location.y;
-            //MTT_print("[%f, %f]\n", pose_location.x, pose_location.y);
-            flags = 1;
-        }
-        switch (UIPencilInteraction.preferredTapAction) {
+            switch (UIPencilInteraction.preferredTapAction) {
             default: {
-                Input_push_event(&(_core_platform.core.input.users[_userID]), {
+                Input_push_event(&(_core_platform.core.input.users[_userID]), (const UI_Event) {
                     .state_type = state,
                     .input_type = UI_TOUCH_TYPE_POINTER,
-                    .position = pos,
+                    .position = m::vec2_zero(),
                     .timestamp = squeeze.timestamp,
-                    .flags = flags,
+                    .flags = 0
                 });
                 break;
+            }
+            }
+        } else {
+            switch (UIPencilInteraction.preferredTapAction) {
+            default: {
+                Input_push_event(&(_core_platform.core.input.users[_userID]), (const UI_Event) {
+                    .state_type = state,
+                    .input_type = UI_TOUCH_TYPE_POINTER,
+                    .pointer_info = {
+                        .azimuth = pose.azimuthAngle,
+                        .altitude_angle_radians = pose.altitudeAngle,
+                        .azimuth_unit_vector = vec2_64(pose.azimuthUnitVector.dx, pose.azimuthUnitVector.dy)
+                    },
+                    .position = {pose.location.x, pose.location.y},
+                    .z_position = pose.zOffset,
+                    .timestamp = squeeze.timestamp,
+                    .flags = 1
+                });
+                break;
+            }
             }
         }
         
@@ -5847,12 +5868,10 @@ static inline bool UI_secondary_button_is_down(UIEvent* event)
 -(void)deinit {
     NSLog(@"MTT VC deinit called");
     [_mtk_view setPaused:YES];
-    //[_renderer deinit];
+    [_renderer deinit];
     MTT_on_exit(&_core_platform);
 }
 
--(void)exitWebBrowser:(id)sender {
-}
 #endif
 
 //- (NSString*) get_debug_visualization {

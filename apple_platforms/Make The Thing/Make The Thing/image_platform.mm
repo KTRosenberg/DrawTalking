@@ -645,35 +645,8 @@ bool images_load_remote_async(sd::Renderer* renderer, Image_Load_Descriptor* des
                     }
                 }
             };
-            NSURLSessionDataTask* dataTask = nil;
             
-            if ((saved_desc.flags & sd::IMAGE_LOAD_DESCRIPTOR_FLAG_REMOVE_BG) != 0) {
-                NSMutableURLRequest* request = [[NSMutableURLRequest alloc] init];
-                [request setHTTPMethod:@"GET"];
-                
-                auto* original = [url absoluteString];
-                auto* prefix = original;
-                
-                // https://en.wikipedia.org/wiki/URL_encoding#Reserved_characters
-                NSString* encoded_prefix = [prefix stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
-                NSString *encoded = [encoded_prefix stringByReplacingOccurrencesOfString:@"=" withString:@"%3D"];
-                encoded = [encoded stringByReplacingOccurrencesOfString:@"?" withString:@"%3F"];
-                encoded = [encoded stringByReplacingOccurrencesOfString:@":" withString:@"%3A"];
-                encoded = [encoded stringByReplacingOccurrencesOfString:@"/" withString:@"%2F"];
-                encoded = [encoded stringByReplacingOccurrencesOfString:@"&" withString:@"%26"];
-                
-                auto final_encoded = [encoded stringByAppendingFormat:@"%@", @"&model=u2net&a=true&af=240&ab=10&ae=10&om=false&ppm=false"];
-                NSString* url_str = [host_str_native stringByAppendingFormat:@"/?url=%@", final_encoded];
-                [request setURL:[NSURL URLWithString: url_str]];
-                [request setValue: @"application/json" forHTTPHeaderField:@"accept"];
-
-
-                dataTask = [otherSession dataTaskWithRequest:request completionHandler:completion_handler];
-            } else {
-                dataTask = [defaultSession dataTaskWithURL:url completionHandler:completion_handler];
-            }
-
-            [tasks setObject:dataTask atIndexedSubscript:index];
+            [tasks setObject:[defaultSession dataTaskWithURL:url completionHandler:completion_handler] atIndexedSubscript:index];
             
             index += 1;
         }

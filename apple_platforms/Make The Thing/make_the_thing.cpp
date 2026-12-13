@@ -48,12 +48,13 @@ constexpr const static bool LOOK_AT_TEST_ON = false;
 
 #include "regular_expr.hpp"
 
-#if MTT_PLATFORM != MTT_PLATFORM_TYPE_MACOS_DESKTOP
+
 #include "dynamic_main.hpp"
-#endif
+
 
 #include "user_testing.h"
 
+#include "external_interop.hpp"
 //#define USE_DEBUG_GRID_BG
 
 bool new_points_arrived = false;
@@ -274,11 +275,17 @@ void Application_Configuration_reapply(Application_Configuration* config, void* 
             case mtt::COLOR_SCHEME_LIGHT_MODE: {
                 rep->render_data.drawable_info_list[mtt::COLOR_SCHEME_DARK_MODE]->is_enabled = false;
                 rep->render_data.drawable_info_list[mtt::COLOR_SCHEME_LIGHT_MODE]->is_enabled = true;
+                if (dt_ctx->pen.color == color::WHITE) {
+                    dt_ctx->pen.color = color::BLACK;
+                }
                 break;
             }
             case mtt::COLOR_SCHEME_DARK_MODE: {
                 rep->render_data.drawable_info_list[mtt::COLOR_SCHEME_DARK_MODE]->is_enabled = true;
                 rep->render_data.drawable_info_list[mtt::COLOR_SCHEME_LIGHT_MODE]->is_enabled = false;
+                if (dt_ctx->pen.color == color::BLACK) {
+                    dt_ctx->pen.color = color::WHITE;
+                }
                 break;
             }
         }
@@ -310,10 +317,13 @@ void init_with_config(bool* status_out, const mtt::String& path)
 }
 
 #define STRESS_TEST (true)
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
 
+#include "dynamic_versioning.hpp"
 
+#endif
 
-auto init_dynamic_load = [](MTT_Core* core, mtt::String& version_number) {
+auto init_dynamic_load = [](MTT_Core* core, const mtt::String& version_number) {
     sd::Renderer* renderer = core->renderer;
     // dynamic loading for development
 #if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
@@ -332,18 +342,7 @@ auto init_dynamic_load = [](MTT_Core* core, mtt::String& version_number) {
     
     
 #define USE_SUFFIX (1)
-    
-    //    if (core->library.version_number > 0) {
-    //        const std::string cmd_call = "mv \"" + core->library.name + "\" " + "\"" + cpp_str + "\"";
-    //        MTT_print("system call:[%s]\n", cmd_call.c_str());
-    //        system(cmd_call.c_str());
-    //        system(mtt::String("install_name_tool -id \"" + cpp_str + " " + cpp_str + "\"").c_str());
-    //        system(mtt::String("chmod +x \"" + cpp_str + "\"").c_str());
-    //    }
-    
-    //    core->send_message_drawtalk_server(core, "dyld", "{ \"version\": " + std::to_string(core->library.version_number) + ", \"path\": \"" + cpp_str_original + "\"}");
-    
-    
+
 #if USE_SUFFIX
     const mtt::String lib = "libdynamic_dev" + version_number + ".dylib";
 #else
@@ -1854,23 +1853,10 @@ void setup(MTT_Core* core)
             }
         }
         
-        
-        if constexpr ((false)) {
+#define OLD_EXTENSION_SERVER_TEST (0)
+#if OLD_EXTENSION_SERVER_TEST
             core->remote_system.net = &core->server_ext;
             Extension_Server_init(&core->server_ext);
-            // directly to Toio
-            
-//            if constexpr ((false)) {
-//                core->server_ext.on_read = [](cstring msg, usize length) {
-//                    mtt::String str_in = mtt::String("Toio status: [") + msg + mtt::String("]");
-//                    mtt::text_update_value(tanginfo__, str_in);
-//                };
-//            } else {
-//                core->server_ext.on_read = [](cstring msg, usize length) {
-//                    mtt::String str_in = mtt::String("Toio status: [") + msg + mtt::String("]");
-//                    MTT_print("message received: %s\n", str_in.c_str());
-//                };
-//            }
             core->server_ext.on_start = [](void) {
                 MTT_print("%s", "(Extension Server)started\n");
             };
@@ -1982,7 +1968,7 @@ void setup(MTT_Core* core)
                 
                 doc.clear();
             };
-        }
+#endif
         
         //mtt::Thing_destroy(particle_thing);
         //mtt::Thing_destroy(ref);
@@ -2014,7 +2000,7 @@ void setup(MTT_Core* core)
 #endif
         
         core->dl_ctx.core = core;
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
             mtt::MTT_API_init(&core->dl_ctx.mtt_api);
             sd::Renderer_API_init(&core->dl_ctx.sd_api);
 #else
@@ -2022,11 +2008,12 @@ void setup(MTT_Core* core)
 #endif
 
 #if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
-        subscribe_message("dyl", [](void* ctx, void* data) {
+        subscribe_message(DRAWTALK_SERVER_PARALLEL_COMMAND_INDEX_DEFAULT, "dyl", [](void* ctx, void* data) {
             MTT_Core* core = (MTT_Core*)ctx;
             mtt::String* version = (mtt::String*)data;
             init_dynamic_load(core, *version);
         }, core);
+
 #endif
         
         set_net_message_handler([](void* msg, usize length, void* ctx) {
@@ -2041,6 +2028,8 @@ void setup(MTT_Core* core)
             net_write((void*)as_c_str, str.size());
         }, core);
         
+        External_World_setup(core);
+        
         core->on_application_focus = [](MTT_Core* core) {
 #if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
 //            {
@@ -2050,12 +2039,7 @@ void setup(MTT_Core* core)
 #endif
         };
 
-        
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
-        send_message_drawtalk_server_quick_command(core, "dyld", "");
-#endif
-
-        
+                
     } else if (MTT_PLATFORM == MTT_PLATFORM_TYPE_WASM) {
         MTT_print("%s\n", "PLATFORM_WASM");
     }
@@ -2064,6 +2048,13 @@ void setup(MTT_Core* core)
     
     
     MTT_Core_resume(core);
+    
+    net_clients_connect();
+    
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+    init_dynamic_load(core, STRINGIFY_PREPROCESSED(VERSION_NUMBER));
+#endif
+        
 }
 
 sd::Drawable_Info* rewind_cmd_test = nullptr;
@@ -2830,8 +2821,10 @@ void on_frame(MTT_Core* core)
                                                     world->dt.scn_ctx.thing_selected_with_pen = thing->id;
                                                     
                                                 } else {
-                                                    world->dt.scn_ctx.thing_selected_drawable = thing_ID;
+                                                    dt::set_thing_selected_drawable(&world->dt.scn_ctx, thing_ID);
                                                 }
+                                                
+                                                thing_ID = mtt::thing_id(thing);
                                                 
                                                 
                                                 thing->saved_parent_thing_id = thing->parent_thing_id;
@@ -2842,7 +2835,7 @@ void on_frame(MTT_Core* core)
                                                 if (pointer_op_in_progress(u_input) != UI_POINTER_OP_DRAW) {
                                                     switch (pointer_op_in_progress(u_input)) {
                                                         case UI_POINTER_OP_ERASE: {
-                                                            if (!mtt::flag_is_set(thing, THING_FLAG_is_user_erasable) && thing->is_user_destructible) {
+                                                            if (!(mtt::flag_is_set(thing, THING_FLAG_is_user_erasable) && thing->is_user_destructible)) {
                                                                 break;
                                                             }
                                                             
@@ -2856,7 +2849,13 @@ void on_frame(MTT_Core* core)
                                                             
                                                             Erase_Tool_Args args;
                                                             args.renderer = renderer;
-                                                            mtt::erase_tool_began(u_input, thing, vec3(transformed_pos__, 0.0f), canvas_pos, &event, touch, 0, (void*)&args);
+                                                            auto result = mtt::erase_tool_began(u_input, thing, vec3(transformed_pos__, 0.0f), canvas_pos, &event, touch, 0, (void*)&args);
+                                                            if (mtt::Erase_Tool_Result_was_edited_without_deletion(&result)) {
+                                                                mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                                    mtt::THING_FRAME_EVENT_EDIT_REPRESENTATION,
+                                                                    thing_ID
+                                                                });
+                                                            }
                                                             break;
                                                         }
                                                         case UI_POINTER_OP_ARROW_CREATE: {
@@ -2884,7 +2883,7 @@ void on_frame(MTT_Core* core)
 //                                                        collision_system_canvas = &world->mtt_world.collision_system_canvas;
 //                                                        cam = &world->cam;
 //                                                        transformed_pos__ = mtt::transform_point(cam, canvas_pos);
-                                                        world->dt.scn_ctx.thing_selected_drawable = mtt::Thing_ID_INVALID;
+                                                        dt::set_thing_selected_drawable(&world->dt.scn_ctx, mtt::Thing_ID_INVALID);
                                                         world->dt.scn_ctx.thing_selected_with_pen = mtt::Thing_ID_INVALID;
                                                         if (thing->saved_parent_thing_id != mtt::Thing_ID_INVALID) {
                                                             mtt::Thing* parent = nullptr;
@@ -3013,11 +3012,16 @@ void on_frame(MTT_Core* core)
                                                     //rep.render_data.drawable_info_list[0]->is_enabled = false;
                                                     rep.render_data.drawable_info_list.emplace_back(info);
                                                     rep.render_data.drawable_info_list.back()->is_enabled = true;
+                                                    
+                                                    mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                        mtt::THING_FRAME_EVENT_EDIT_REPRESENTATION,
+                                                        thing_ID
+                                                    });
                                                 }
                                                 
                                                 
                                                 
-                                                dt::record_selection(&world->dt, thing_ID, core->time_milliseconds, event.timestamp, &event);
+                                                dt::record_selection(&world->dt, thing_ID, core->time_milliseconds, event.timestamp, &event); 
                                                 
                                                 thing->input_handlers.do_on_pen_input_began(thing, vec3(transformed_pos__, 0.0f), canvas_pos, &event, touch, 0);
                                                 
@@ -3069,7 +3073,7 @@ void on_frame(MTT_Core* core)
                                                 Thing_ID new_thing_ID = thing->id;
                                                 
                                                 world->dt.scn_ctx.thing_selected_with_pen = new_thing_ID;
-                                                world->dt.scn_ctx.thing_selected_drawable = new_thing_ID;
+                                                dt::set_thing_selected_drawable(&world->dt.scn_ctx, new_thing_ID);
                                                 
                                                 thing->is_visible = true;
                                                 mtt::set_is_active(thing);
@@ -3104,14 +3108,14 @@ void on_frame(MTT_Core* core)
                                                 
                                                 // push points
                                                 std::vector<std::vector<vec3>>* points = &rep.points;
-                                                points->emplace_back(std::vector<vec3>());
+                                                points->emplace_back();
                                                 auto& radii = rep.radii;
                                                 radii.emplace_back();
                                                 rep.representation_types.push_back(REPRESENTATION_TYPE_CURVE);
                                                 
                                                 std::vector<std::vector<GFX_Attrib_Range>>& color_ranges = rep.colors;
-                                                color_ranges.emplace_back(std::vector<GFX_Attrib_Range>());
-                                                color_ranges.back().emplace_back(GFX_Attrib_Range());
+                                                color_ranges.emplace_back();
+                                                color_ranges.back().emplace_back();
                                                 color_ranges.back().back().color = world->dt.pen.color;
                                                 color_ranges.back().back().i_begin = 0;
                                                 color_ranges.back().back().count = pointer->count;
@@ -3265,6 +3269,17 @@ void on_frame(MTT_Core* core)
                                                 
                                                 thing->input_handlers.do_on_pen_input_began(thing, vec3(transformed_pos__, 0.0f), canvas_pos, &event, touch, mtt::INPUT_EVENT_FLAG_CREATED_NEW);
                                                 
+                                                mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                    mtt::THING_FRAME_EVENT_MAKE,
+                                                    new_thing_ID
+                                                });
+                                                
+                                                thing->on_destroy = [](mtt::Thing* thing) {
+                                                    mtt::Thing_frame_event(mtt::world(thing), (mtt::Thing_Frame_Event) {
+                                                        mtt::THING_FRAME_EVENT_DESTROY,
+                                                        mtt::thing_id(thing)
+                                                    });
+                                                };
                                             }
                                         
                                         break;
@@ -3341,7 +3356,13 @@ void on_frame(MTT_Core* core)
                                                     
                                                     Erase_Tool_Args args;
                                                     args.renderer = renderer;
-                                                    mtt::erase_tool_moved(u_input, thing, vec3(transformed_pos__, 0.0f), canvas_pos__, &event, touch, 0, &args);
+                                                    auto result = mtt::erase_tool_moved(u_input, thing, vec3(transformed_pos__, 0.0f), canvas_pos__, &event, touch, 0, &args);
+                                                    if (mtt::Erase_Tool_Result_was_edited_without_deletion(&result)) {
+                                                        mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                            mtt::THING_FRAME_EVENT_EDIT_REPRESENTATION,
+                                                            mtt::thing_id(thing)
+                                                        });
+                                                    }
                                                     break;
                                                 }
                                                 case UI_POINTER_OP_ARROW_CREATE: {
@@ -3499,6 +3520,10 @@ void on_frame(MTT_Core* core)
                                                 rep.render_data.drawable_info_list[rep.render_data.drawable_info_list.size() - 1] = info;
                                                 rep.render_data.drawable_info_list.back()->is_enabled = true;
                                                 
+                                                mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                    mtt::THING_FRAME_EVENT_EDIT_REPRESENTATION,
+                                                    mtt::thing_id(thing)
+                                                });
                                             }
                                             
                                         }
@@ -3612,7 +3637,13 @@ void on_frame(MTT_Core* core)
                                                         
                                                         Erase_Tool_Args args;
                                                         args.renderer = renderer;
-                                                        mtt::erase_tool_ended(u_input, thing, vec3(transformed_pos__, 0.0f), canvas_pos__, &event, touch, 0, &args);
+                                                        auto result = mtt::erase_tool_ended(u_input, thing, vec3(transformed_pos__, 0.0f), canvas_pos__, &event, touch, 0, &args);
+                                                        if (mtt::Erase_Tool_Result_was_edited_without_deletion(&result)) {
+                                                            mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                                mtt::THING_FRAME_EVENT_EDIT_REPRESENTATION,
+                                                                mtt::thing_id(thing)
+                                                            });
+                                                        }
                                                         break;
                                                     }
                                                     case UI_POINTER_OP_ARROW_CREATE: {
@@ -3782,7 +3813,7 @@ void on_frame(MTT_Core* core)
                                                 std::vector<std::vector<vec3>>* points = &rep.points;
                                                 auto& radii = rep.radii;
                                                 std::vector<std::vector<GFX_Attrib_Range>>& color_ranges = rep.colors;
-                                                sd::Drawable_Info* info;
+                                                sd::Drawable_Info* info = nullptr;
                                                 
                                                 if (mtt::is_user_drawable(thing)) {
                                                     if (world->dt.pen.color == color_ranges.back().back().color) {
@@ -3958,7 +3989,10 @@ void on_frame(MTT_Core* core)
                                                     rep.render_data.drawable_info_list.push_back(final_info);
                                                     final_info->is_enabled = true;
                                                     
-                                                    
+                                                    mtt::Thing_frame_event(mtt_world, (mtt::Thing_Frame_Event) {
+                                                        mtt::THING_FRAME_EVENT_EDIT_REPRESENTATION,
+                                                        mtt::thing_id(thing)
+                                                    });
                                                     
                                                     //                                MTT_print("drawable count: %lu\n", rep.render_data.drawable_info_list.size());
                                                     //                                MTT_print("point count = %lu, color ranges size = %lu", rep.points.size(), rep.colors.size());
@@ -4405,7 +4439,7 @@ void on_frame(MTT_Core* core)
                                                         }
                                                         if (mtt::is_actor(thing)) {
                                                             if (!mtt::Thing_ID_is_valid(world->dt.scn_ctx.thing_selected_drawable) && !mtt::Thing_is_proxy(thing)) {
-                                                                world->dt.scn_ctx.thing_selected_drawable = thing->id;
+                                                                dt::set_thing_selected_drawable(&world->dt.scn_ctx, thing->id);
                                                             }
                                                             
 //                                                            {
@@ -4473,7 +4507,7 @@ void on_frame(MTT_Core* core)
                                                         dt::record_location_selection(dt_ctx, vec3(transformed_pos, 0.0f), canvas_pos, core->time_milliseconds, event.timestamp);
                                                     }
                                                     
-                                                    dt_ctx->scn_ctx.thing_selected_drawable = mtt::Thing_ID_INVALID;
+                                                    dt::set_thing_selected_drawable(&dt_ctx->scn_ctx, mtt::Thing_ID_INVALID);
                                                     
                                                     //Context_View_disable(dt_ctx);
                                                     
@@ -7266,21 +7300,19 @@ void on_frame(MTT_Core* core)
         
         mtt::evaluate_world_post(&world->mtt_world);
         
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
+        core->library("on_update_in_timestep", &core->dl_ctx);
+#else
+        ext::on_update_in_timestep(&core->dl_ctx);
+#endif
+        
+        mtt::External_World_simulation_update(core);
+        
         if (IS_PAUSED) {
             break;
         }
     }
     
-    //    {
-    //        static char c = 'a';
-    //        static uint32 idx = 0;
-    //
-    //        mtt::String str_in = "Toio status: " + mtt::String(1, idx + 'a');
-    //        mtt::text_update_value(tanginfo__, str_in);
-    //        idx = (idx + 1) % 26;
-    //        c = 'a' + idx;
-    //    }
-    //MTT_print("sim_count %llu\n", count);
     // set all final frame transforms for all things
     {
         auto* vg = nvgGetGlobalContext();
@@ -7331,7 +7363,7 @@ void on_frame(MTT_Core* core)
         
         for (auto it = mtt::iterator(&world->mtt_world); mtt::next(&it);) {
             mtt::Rep* const rep = mtt::rep(it.value);
-            const Mat4 xform = rep->hierarchy_model_transform * rep->pose_transform * m::translate(rep->offset);
+            const Mat4 xform = (rep->hierarchy_model_transform * (rep->pose_transform * m::translate(rep->offset)));
             auto& drawable_info_list = rep->render_data.drawable_info_list;
             for (usize i_drawable = 0; i_drawable < drawable_info_list.size(); i_drawable += 1) {
                 auto* const drawable = drawable_info_list[i_drawable];
@@ -8173,6 +8205,18 @@ void on_frame(MTT_Core* core)
             
             
             sd::end_polygon(renderer)->set_transform(arrow->get_transform());
+            
+            if (something_touchdown__) {
+                float32 radius = 25.0f / 2.0f;
+                vec4 curr_op_box = {center.x - radius, center.y - radius, center.x + radius, center.y + radius};
+                
+                float32* b = m::value_ptr(curr_op_box);
+                if (Box_point_check(b, most_recent_canvas_pos_something__)) {
+                    mtt::Camera_reset(&world->cam);
+                    core->view_position = vec3(0.0f, 0.0f, 0.0f);
+                }
+                
+            }
         }
         
     }
@@ -8992,7 +9036,7 @@ void on_frame(MTT_Core* core)
     
     sd::clear_commands(renderer);
     
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
         {
             core->library("on_before_frame", &core->dl_ctx);
         }
@@ -9673,16 +9717,15 @@ void on_frame(MTT_Core* core)
         sd::push_draw_command_with_layer(renderer, LAYER_LABEL_UI);
         
         sd::push_draw_command_with_layer(renderer, LAYER_LABEL_LINE_TEST);
-
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
         {
             sd::save(renderer);
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
             core->library("on_frame", &core->dl_ctx);
+#else
+            ext::on_frame(&core->dl_ctx);
+#endif
             sd::restore(renderer);
         }
-#else
-        ext::on_frame(&core->dl_ctx);
-#endif
 
         
         sd::push_projection_view_transform(renderer, world->main_projection, Mat4(1.0f));
@@ -9789,9 +9832,8 @@ void on_frame(MTT_Core* core)
     sd::Command_List_end(renderer, &cmd_list);
     
     sd::Command_List_submit(renderer, &cmd_list);
-    
-    
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
         {
             core->library("on_after_frame", &core->dl_ctx);
         }
@@ -9799,100 +9841,43 @@ void on_frame(MTT_Core* core)
     ext::on_after_frame(&core->dl_ctx);
 #endif
     
-    // MARK:- on_frame end
+    mtt::External_World_update(core);
+    
+    // MARK: - on_frame end
     mtt::frame_end(&world->mtt_world, true);
-    
-    
-    //    for (int i = 0; i < test_arr.cap; i += 1) {
-    //        MTT_print("ENTRY: %d\n", test_arr[i]);
-    //    }
-    
-    
-    //    ecs_world_stats_t stats;
-    //
-    //    ecs_get_world_stats(
-    //     world->mtt_world.ecs_world.c_ptr(),
-    //                                       &stats);
-    //
-    //
-    //    ecs_dump_world_stats(world->mtt_world.ecs_world.c_ptr(), &stats);
-    
-    {
-        auto* external_things = mtt::curr_external_world(&world->mtt_world);
-        static mtt::String str_buf;
-        str_buf.clear();
-        str_buf.reserve(1024);
-        str_buf += "{"\
-        "\"type\":\"MTT_UPDATE\",\"vals\":[";
-        
-        bool something_found = false;
-        for (auto& [thing_id, ext_thing] : *mtt::External_World_mappings(external_things)) {
-            if (!mtt::External_Thing_flags_are_set(&ext_thing, mtt::EXTERNAL_THING_FLAG_UPDATE_PUSH)) {
-                continue;
-            }
-            mtt::Thing* thing = mtt::Thing_try_get(&world->mtt_world, thing_id);
-            if (thing != nullptr) {
-                something_found = true;
-                vec3 scale;
-                quat orientation;
-                vec3 translation;
-                vec3 skew;
-                vec4 perspective;
-                
-                m::decompose(mtt::rep(thing)->hierarchy_model_transform, scale, orientation, translation, skew, perspective);
-                
-                mtt::String px = std::to_string(translation.x);
-                mtt::String py = std::to_string(translation.y);
-                mtt::String pz = std::to_string(translation.z);
-                
-                
-                str_buf += "{\"id\":";
-                mtt::String id_as_str = std::to_string(thing->id);
-                str_buf += id_as_str;
-                str_buf += ",\"value\":";
-                //std::copy(px.begin(), px.end(), std::back_inserter(buf));
-                //std::copy(py.begin(), py.end(), std::back_inserter(buf));
-                //std::copy(pz.begin(), pz.end(), std::back_inserter(buf));
-                
-                str_buf += "[" + px + "," + py + "," + pz + "]},";
-                
-            };
-        }
-        if (something_found) {
-            str_buf.pop_back();
-            
-            str_buf += "]}\r\n";
-            Extension_Server_write(&core->server_ext, str_buf.data(), str_buf.size());
-        }
-        
-    }
 }
 
 void on_exit(MTT_Core* core)
 {
-    Extension_Server_stop(&core->server_ext);
-    Extension_Server_deinit(&core->server_ext);
+    MTT_user_test_log_deinit();
+    
+    mtt::External_World_on_exit(core);
     
 #if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
     mtt::Video_Recording_stop(core->screen_recording);
     mtt::Video_Recording_Context_destroy(core->screen_recording);
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#endif
+    
+#if (0)
+    {
+        Extension_Server_stop(&core->server_ext);
+        Extension_Server_deinit(&core->server_ext);
+    }
+#endif
+    
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
     {
         core->library("on_unload", &core->dl_ctx);
     }
-#endif
     MTT_Dynamic_Library_close(&core->library);
 #else
     ext::on_unload(&core->dl_ctx);
 #endif
     
-    
     DrawTalk_World* dt_world = (DrawTalk_World*)core->user_data;
     World_deinit(&dt_world->mtt_world);
     mem::deallocate<DrawTalk_World>(&core->allocator, dt_world);
     mtt::deinit(&core->history);
-    
-    MTT_user_test_log_deinit();
 }
 
 

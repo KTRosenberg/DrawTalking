@@ -749,29 +749,12 @@ using N = uint32;
 using Point = std::array<Coord, 2>;
 using Point2D_List = std::vector<std::vector<Point>>;
 
-//typedef enum CLIP_OPERATION_TYPE {
-//    CLIP_OPERATION_TYPE_INTERSECTION = ClipperLib::ctIntersection,
-//    CLIP_OPERATION_TYPE_UNION        = ClipperLib::ctUnion,
-//    CLIP_OPERATION_TYPE_DIFFERENCE   = ClipperLib::ctDifference,
-//    CLIP_OPERATION_TYPE_XOR          = ClipperLib::ctXor,
-//    CLIP_OPERATION_TYPE_NONE,
-//    CLIP_OPERATION_COUNT
-//} CLIP_TYPE;
-//
-//typedef enum CLIP_POLYGON_TYPE {
-//    CLIP_POLYGON_TYPE_SUBJECT = ClipperLib::ptSubject,
-//    CLIP_POLYGON_TYPE_CLIP    = ClipperLib::ptClip,
-//    CLIP_POLYGON_TYPE_COUNT
-//} CLIP_POLYGON_TYPE;
-//enum class ClipType { None, Intersection, Union, Difference, Xor };
-//
-//enum class PathType { Subject, Clip };
 typedef enum CLIP_OPERATION_TYPE {
     CLIP_OPERATION_TYPE_INTERSECTION = (unsigned)Clipper2Lib::ClipType::Intersection,
     CLIP_OPERATION_TYPE_UNION        = (unsigned)Clipper2Lib::ClipType::Union,
     CLIP_OPERATION_TYPE_DIFFERENCE   = (unsigned)Clipper2Lib::ClipType::Difference,
     CLIP_OPERATION_TYPE_XOR          = (unsigned)Clipper2Lib::ClipType::Xor,
-    CLIP_OPERATION_TYPE_NONE         = (unsigned)Clipper2Lib::ClipType::None,
+    CLIP_OPERATION_TYPE_NONE         = (unsigned)Clipper2Lib::ClipType::NoClip,
     CLIP_OPERATION_COUNT
 } CLIP_TYPE;
 
@@ -786,7 +769,7 @@ struct Boolean_Contour_Element {
     CLIP_POLYGON_TYPE   clip_polygon_type;
     bool                is_closed = false;
     
-    std::vector<std::vector<vec2>> paths = {};
+    std::vector<std::vector<SD_vec2>> paths = {};
 };
 
 static inline Scissor_Rect Viewport_to_Scissor_Rectangle(const Viewport& viewport)

@@ -42,11 +42,11 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>This application will feature ARKit world tracking in the future. No camera data are sent anywhere.</string>
+	<string>This application may give the user the ability to bring photos into the canvas and may feature ARKit world tracking in the future. No camera data are sent anywhere.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>This application requires network connectivity to give you results.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>This application captures microphone input for speech recognition. No data are sent to third-parties. We process your speech  to let you create and control content within the application. No data are saved unless the user explicitly gives the researchers permission. In such a case, information would be anonymized.</string>
+	<string>This application captures microphone input for speech recognition locally. No data are sent to third-parties or Apple (ignore any system messages that say otherwise). We process your speech  to let you create and control content within the application. No data are saved unless the user explicitly gives the researchers permission. In such a case, information would be anonymized.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>ARKit world tracking. Nothing is sent to other parties</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
@@ -124,6 +124,8 @@
 		<string>arkit</string>
 		<string>metal</string>
 	</array>
+	<key>UIRequiresFullScreen</key>
+	<true/>
 	<key>UIStatusBarHidden</key>
 	<true/>
 	<key>UISupportedInterfaceOrientations</key>

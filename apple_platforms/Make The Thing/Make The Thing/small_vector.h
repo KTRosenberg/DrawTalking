@@ -388,11 +388,17 @@ public:
 };
 
 
+template <typename T>
+constexpr bool is_trivially_copy_move_destructible =
+std::is_trivially_constructible<T>::value &&
+std::is_trivially_move_constructible<T>::value &&
+std::is_trivially_destructible<T>::value;
+
 /// This class consists of common code factored out of the SmallVector class to
 /// reduce code duplication based on the SmallVector 'N' template parameter.
 template<typename T>
-class SmallVectorImpl : public SmallVectorTemplateBase<T, std::is_pod<T>::value> {
-  typedef SmallVectorTemplateBase<T, std::is_pod<T>::value> SuperClass;
+class SmallVectorImpl : public SmallVectorTemplateBase<T, is_trivially_copy_move_destructible<T>> {
+  typedef SmallVectorTemplateBase<T, is_trivially_copy_move_destructible<T>> SuperClass;
 
   SmallVectorImpl(const SmallVectorImpl &) = delete;
 
@@ -404,7 +410,7 @@ public:
 protected:
   // Default ctor - Initialize to empty.
   explicit SmallVectorImpl(unsigned N)
-      : SmallVectorTemplateBase<T, std::is_pod<T>::value>(N * sizeof(T)) {
+      : SmallVectorTemplateBase<T, is_trivially_copy_move_destructible<T>>(N * sizeof(T)) {
   }
 
 public:

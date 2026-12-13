@@ -645,7 +645,7 @@ public class MTTViewController_Swift: MTTViewController {
 
                     try recordingSession.setCategory(.record, mode: .default)
                     try recordingSession.setActive(true)
-                    recordingSession.requestRecordPermission() { [unowned self] allowed in
+                    AVAudioApplication.requestRecordPermission { [unowned self] allowed in
                         DispatchQueue.main.async {
                             do { try recordingSession.setActive(false, options: .notifyOthersOnDeactivation) } catch { print("failed to de-initialize recording session")}
                             

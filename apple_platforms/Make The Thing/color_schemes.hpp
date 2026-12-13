@@ -22,8 +22,8 @@ inline static const constexpr Color_Scheme_ID COLOR_SCHEME_DARK_MODE = 0;
 inline static const constexpr Color_Scheme_ID COLOR_SCHEME_LIGHT_MODE = 1;
 
 inline static cstring COLOR_SCHEME_STRINGS[] = {
-    [COLOR_SCHEME_DARK_MODE]  = "COLOR_SCHEME_DARK_MODE",
-    [COLOR_SCHEME_LIGHT_MODE] = "COLOR_SCHEME_LIGHT_MODE",
+    "COLOR_SCHEME_DARK_MODE",
+    "COLOR_SCHEME_LIGHT_MODE",
 };
 
 inline static const mtt::Map<mtt::String, Color_Scheme_ID> color_scheme_strings_to_id = {

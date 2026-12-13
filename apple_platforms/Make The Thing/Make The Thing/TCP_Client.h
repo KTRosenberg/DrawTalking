@@ -64,8 +64,10 @@ completionHandler:(void (^)(BOOL shouldTrustPeer))completionHandler;
 -(nonnull instancetype)initWithHost:(NSString*)host port:(UInt16)port selfID:(uint64)self_id;
 
 @end
+
+#define TCP_CLIENT_MESSAGE_END_DELIMITER @"\x1f"
+#define TCP_CLIENT_MESSAGE_END_DELIMITER_AS_BYTE 0x1f
+
 NS_ASSUME_NONNULL_END
-
-
 
 #endif /* TCP_Client_h */

@@ -9,7 +9,7 @@
 #ifndef thing_shared_types_hpp
 #define thing_shared_types_hpp
 
-
+#define MTT_SUPPORT_EXTERNAL_INTEROP (1)
 
 //#include "cpp_common.hpp"
 

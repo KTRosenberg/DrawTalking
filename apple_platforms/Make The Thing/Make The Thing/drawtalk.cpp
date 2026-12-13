@@ -36,6 +36,10 @@
 
 #define DT_CLEAR_SELECTIONS_ON_BUTTON (0)
 
+#if __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wswitch"
+#endif
 
 namespace dt {
 
@@ -12191,12 +12195,12 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
 #define USE_OLD_BUTTON_COLORS_UI (true)
     mtt::Map<mtt::String, vec4>& label_to_color = dock.label_to_color;
     label_to_color = {
-        {DT_SPEECH_COMMAND_BUTTON_NAME, RGBint_toRGBfloat(vec4(0, 181, 204, 255/2))},
+        {DT_SPEECH_COMMAND_BUTTON_NAME, RGBint_to_RGBfloat(vec4(0, 181, 204, 255/2))},
         {"discard", vec4(0.5f, 0.0f, 0.0f, 0.5f)},
         {"speech ignore", vec4(1.0f, 0.5f, 0.0f, 0.8f)},
-        {DT_CONTEXT_BUTTON_NAME, RGBint_toRGBfloat(vec4(80, 220, 100, 255 / 2))},
-        {"copy", RGBint_toRGBfloat(vec4(80, 220, 100, 255 / 4))},
-        {"copy attached", RGBint_toRGBfloat(vec4(80, 220, 100, 255 / 4))},
+        {DT_CONTEXT_BUTTON_NAME, RGBint_to_RGBfloat(vec4(80, 220, 100, 255 / 2))},
+        {"copy", RGBint_to_RGBfloat(vec4(80, 220, 100, 255 / 4))},
+        {"copy attached", RGBint_to_RGBfloat(vec4(80, 220, 100, 255 / 4))},
 #if DT_INCLUDE_DELETE_BUTTON_FROM_V0
         {"delete", vec4(1.0f, 0.0f, 0.0f, 0.25f)},
 #endif
@@ -12538,7 +12542,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 
                 auto* dinfo = mtt::rep(dt_ctx.mtt->Thing_get(button->thing))->render_data.drawable_info_list[0];
                 
-                dinfo->set_color_factor(RGBint_toRGBfloat(vec4(0, 181, 204, 255)));
+                dinfo->set_color_factor(RGBint_to_RGBfloat(vec4(0, 181, 204, 255)));
                 
                 button->alpha = 1.0f;
                 
@@ -12619,7 +12623,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -12675,7 +12679,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 opt.time = 0.25f;
                 opt.ease = TWN_QUADIN;
                 for (uint32 comp = 0; comp < 3; comp += 1) {
-                    twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 1.0, opt);
+                    twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 1.0f, opt);
                 }
                 twn_add_f32(twn_ctx, &ctx_ptr->alpha, 1.0f, opt);
             } else {
@@ -12691,9 +12695,9 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 opt.time = 0.25f;
                 opt.ease = TWN_QUADOUT;
                 for (uint32 comp = 0; comp < 3; comp += 1) {
-                    twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5, opt);
+                    twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
                 }
-                twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
+                twn_add_f32(twn_ctx, &ctx_ptr->alpha, 1.0f, opt);
             }
             
             return true;
@@ -12746,7 +12750,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -12898,6 +12902,18 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 text_panel.text[i].is_selected = false;
             }
             
+            auto* twn_ctx = mtt_core_ctx()->tween_ctx;
+            twn_Opt opt = {};
+            opt.time = 0.5f;
+            opt.ease = TWN_QUADINOUT;
+            opt.do_forwards_and_backwards = 1;
+            opt.abort_if_in_progress = 1;
+
+            for (uint32 comp = 0; comp < 3; comp += 1) {
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
+            }
+            twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
+            
             return true;
         };
     }
@@ -12913,6 +12929,18 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             for (usize i = 0; i < text_panel.text.size(); i += 1) {
                 text_panel.text[i].is_selected = !text_panel.text[i].is_selected;
             }
+            
+            auto* twn_ctx = mtt_core_ctx()->tween_ctx;
+            twn_Opt opt = {};
+            opt.time = 0.5f;
+            opt.ease = TWN_QUADINOUT;
+            opt.do_forwards_and_backwards = 1;
+            opt.abort_if_in_progress = 1;
+
+            for (uint32 comp = 0; comp < 3; comp += 1) {
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
+            }
+            twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
             return true;
         };
@@ -12949,6 +12977,18 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 }
             }
             
+            auto* twn_ctx = mtt_core_ctx()->tween_ctx;
+            twn_Opt opt = {};
+            opt.time = 0.5f;
+            opt.ease = TWN_QUADINOUT;
+            opt.do_forwards_and_backwards = 1;
+            opt.abort_if_in_progress = 1;
+
+            for (uint32 comp = 0; comp < 3; comp += 1) {
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
+            }
+            twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
+            
             return true;
         };
     }
@@ -12964,6 +13004,18 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             for (usize i = 0; i < text_panel.text.size(); i += 1) {
                 text_panel.text[i].is_selected = true;
             }
+            
+            auto* twn_ctx = mtt_core_ctx()->tween_ctx;
+            twn_Opt opt = {};
+            opt.time = 0.5f;
+            opt.ease = TWN_QUADINOUT;
+            opt.do_forwards_and_backwards = 1;
+            opt.abort_if_in_progress = 1;
+
+            for (uint32 comp = 0; comp < 3; comp += 1) {
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
+            }
+            twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
             return true;
         };
@@ -13032,7 +13084,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13104,7 +13156,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13174,7 +13226,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13203,7 +13255,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13288,7 +13340,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.do_forwards_and_backwards = 1;
             opt.abort_if_in_progress = 1;
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13559,7 +13611,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.abort_if_in_progress = 1;
             
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13663,7 +13715,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.abort_if_in_progress = 1;
             
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13726,7 +13778,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.abort_if_in_progress = 1;
             
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13822,7 +13874,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 opt.time = 0.25f;
                 opt.ease = TWN_QUADIN;
                 for (uint32 comp = 0; comp < 3; comp += 1) {
-                    twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 1.0, opt);
+                    twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
                 }
                 twn_add_f32(twn_ctx, &ctx_ptr->alpha, 1.0f, opt);
                 
@@ -13837,7 +13889,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 opt.time = 0.25f;
                 opt.ease = TWN_QUADOUT;
                 for (uint32 comp = 0; comp < 3; comp += 1) {
-                    twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5, opt);
+                    twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
                 }
                 twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
                 
@@ -13866,7 +13918,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.abort_if_in_progress = 1;
             
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -13927,17 +13979,17 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
                 ctx_ptr->label = "pause";
             }
             
-//            auto* twn_ctx = mtt_core_ctx()->tween_ctx;
-//            twn_Opt opt = {};
-//            opt.time = 0.5f;
-//            opt.ease = TWN_QUADINOUT;
-//            opt.do_forwards_and_backwards = 1;
-//            opt.abort_if_in_progress = 1;
-//            
-//            for (uint32 comp = 0; comp < 3; comp += 1) {
-//                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
-//            }
-//            twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
+            auto* twn_ctx = mtt_core_ctx()->tween_ctx;
+            twn_Opt opt = {};
+            opt.time = 0.5f;
+            opt.ease = TWN_QUADINOUT;
+            opt.do_forwards_and_backwards = 1;
+            opt.abort_if_in_progress = 1;
+
+            for (uint32 comp = 0; comp < 3; comp += 1) {
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
+            }
+            twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
             return true;
         };
@@ -14019,7 +14071,7 @@ void DrawTalk_init(MTT_Core* core, mtt::World* world, DrawTalk* dt)
             opt.abort_if_in_progress = 1;
 
             for (uint32 comp = 0; comp < 3; comp += 1) {
-                twn_add_f32(twn_ctx, &(mtt::rep(thing)->render_data.drawable_info_list[0]->get_color_factor()[comp]), 0.5f, opt);
+                twn_add_f32(twn_ctx, &((*mtt::rep(thing)->render_data.drawable_info_list[0]->get_ptr_color_factor())[comp]), 0.5f, opt);
             }
             twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
             
@@ -14476,9 +14528,9 @@ void handle_speech_phase_change(dt::DrawTalk& dt_ctx, mtt::Thing* thing)
     mtt::set_is_active(thing);
     
     static vec4 colors[] = {
-        RGBint_toRGBfloat(vec4(0, 181, 204, 255/2)),
-        RGBint_toRGBfloat(vec4(0, 181, 0, 255/2)),
-        RGBint_toRGBfloat(vec4(0, 181, 204, 255/2)),
+        RGBint_to_RGBfloat(vec4(0, 181, 204, 255/2)),
+        RGBint_to_RGBfloat(vec4(0, 181, 0, 255/2)),
+        RGBint_to_RGBfloat(vec4(0, 181, 204, 255/2)),
     };
     
     
@@ -14539,7 +14591,7 @@ void handle_speech_phase_change(dt::DrawTalk& dt_ctx, mtt::Thing* thing)
                 opt.do_forwards_and_backwards = 1;
                 opt.abort_if_in_progress = 1;
                 for (uint32 comp = 0; comp < 3; comp += 1) {
-                    twn_add_f32(twn_ctx, &(dinfo->get_color_factor()[comp]), 0.5f, opt);
+                    twn_add_f32(twn_ctx, &((*dinfo->get_ptr_color_factor())[comp]), 0.5f, opt);
                 }
                 twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
                 //dt_ctx.is_waiting_on_results = true;
@@ -14680,7 +14732,7 @@ void handle_speech_phase_change(dt::DrawTalk& dt_ctx, mtt::Thing* thing)
             //                        dt_ctx.deferred_confirm = []() {};
             //                    };
         }
-        dinfo->set_color_factor(vec4(vec3(colors[get_confirm_phase()]), dinfo->get_color_factor()[3]));
+//        dinfo->set_color_factor(vec4(vec3(colors[get_confirm_phase()]), dinfo->get_color_factor()[3]));
         
         dt_ctx.ui.margin_panels[0].text.set_is_overriding_speech(false);
         
@@ -14694,7 +14746,7 @@ void handle_speech_phase_change(dt::DrawTalk& dt_ctx, mtt::Thing* thing)
     opt.do_forwards_and_backwards = 1;
     opt.abort_if_in_progress = 1;
     for (uint32 comp = 0; comp < 3; comp += 1) {
-        twn_add_f32(twn_ctx, &(dinfo->get_color_factor()[comp]), 0.5f, opt);
+        twn_add_f32(twn_ctx, &((*dinfo->get_ptr_color_factor())[comp]), 0.5f, opt);
     }
     twn_add_f32(twn_ctx, &ctx_ptr->alpha, 0.25f, opt);
     
@@ -15452,6 +15504,23 @@ void on_resize(MTT_Core* core, dt::DrawTalk* dt, vec2 new_size)
 #endif
 }
 
+void set_thing_selected_drawable(Scene_Context* scn_ctx, mtt::Thing_ID thing_id)
+{
+    On_Deselect_As_Drawable_Handler* handler;
+    if (mtt::map_try_get(&scn_ctx->thing_to_on_deselect_drawable, scn_ctx->thing_selected_drawable, &handler)) {
+        handler->call(scn_ctx, scn_ctx->thing_selected_drawable);
+    }
+    
+    scn_ctx->thing_selected_drawable = thing_id;
+}
+
+void set_event_handler_for_thing_deselected_as_drawable(Scene_Context* scn_ctx, mtt::Thing_ID thing_id, void (*proc)(Scene_Context* scn_ctx, mtt::Thing_ID thing_id))
+{
+    On_Deselect_As_Drawable_Handler handler = {.call = proc};
+    mtt::map_set(&scn_ctx->thing_to_on_deselect_drawable, thing_id, handler);
+}
+
+
 }
 
 #ifdef CAMERA
@@ -15460,4 +15529,6 @@ void on_resize(MTT_Core* core, dt::DrawTalk* dt, vec2 new_size)
 
 //#include "drawtalk_definitions_tree.cpp"
 
-
+#if __clang__
+#pragma clang diagnostic pop
+#endif

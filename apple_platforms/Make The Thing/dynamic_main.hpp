@@ -11,13 +11,14 @@
 
 #include "dynamic_library.hpp"
 
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
 #define MTT_DYNAMIC_EXPORT __attribute__((visibility("default")))
 #else
 #define MTT_DYNAMIC_EXPORT
 
 
 namespace ext {
+void* on_update_in_timestep(void* args);
 void* on_before_frame(void* args);
 void* on_frame(void* args);
 void* on_after_frame(void* args);

@@ -413,4 +413,9 @@ Intersection_Result erase_tool_ended(Input_Record* in, Thing* thing, vec3 world_
     return result;
 }
 
+bool Erase_Tool_Result_was_edited_without_deletion(const Intersection_Result* const result)
+{
+    return (!result->will_be_deleted && result->something_erased);
+}
+
 }

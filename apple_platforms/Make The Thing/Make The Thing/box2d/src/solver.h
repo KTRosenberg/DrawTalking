@@ -1,28 +1,100 @@
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
 
+// Solver work is partitioned into fixed-size blocks that worker threads claim
+// in parallel via atomic CAS on a per-block syncIndex. The descriptor (b2SolverBlock)
+// and the atomic counter sit in a wrapping b2SyncBlock so the CAS-winner can
+// pass the descriptor by value into stage tasks without aliasing the atomic
+// memory other threads are CAS-writing. Three properties of this design
+// matter for performance:
+//
+// 1. Distributed contention. Per-block atomic syncIndex avoids the cache line
+//    stampede that a single shared fetch_add counter would cause. Once a worker
+//    settles into a block range, its CAS targets live in its own L1.
+//
+// 2. Monotonic syncIndex across iterations. Iterative stages (warm start,
+//    solve, relax) reuse the same block array every sub-step iteration.
+//    syncIndex grows each iteration; workers CAS (prev, prev+1), so the
+//    main thread never touches any per-block state between iterations.
+//    Non-iterative stages simply use syncIndex 1.
+//
+// 3. L2 affinity across iterations. Each worker picks a start offset from
+//    its workerIndex, then scans forward and (after wrap) backward:
+//
+//      blocks:   [0] [1] [2] [3] [4] [5] [6] [7]
+//                 ^           ^           ^   ^
+//                 W0          W1          W2  W3   <- start offsets
+//
+//    W0 claims 0,1,2,3 (forward), W1 claims 4,5, etc. Under balanced load
+//    each worker re-hits the same block range every iteration, keeping that
+//    range's hot data resident in its L2. A failed CAS means a neighbour
+//    already claimed the block, so the stealing worker stops. Preserving
+//    locality under mild imbalance while still draining the queue.
+//
+// A graph color stage lays out joint blocks first, then contact blocks:
+//
+//      stage->blocks ->
+//        +------+------+------+------+------+------+------+
+//        |  J0  |  J1  |  J2  |  C0  |  C1  |  C2  |  C3  |
+//        +------+------+------+------+------+------+------+
+//        <-- graphJointBlocks --><---- graphContactBlocks ---->
+//
+// Each block carries its type so the dispatcher routes J-blocks to the joint
+// solver and C-blocks to the SIMD contact solver. Both kinds run concurrently
+// within the stage. No barrier between them. The type tag lives on the
+// block (not the stage) so that mixed-type stages can keep the concurrency.
+//
+// The solver threading model is inspired by https://github.com/bepu/bepuphysics2
+
 #pragma once
 
 #include "core.h"
+#include "task.h"
 
+#include "box2d/constants.h"
 #include "box2d/math_functions.h"
+#include "box2d/types.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef struct b2BodySim b2BodySim;
 typedef struct b2BodyState b2BodyState;
+typedef struct b2ContactConstraint b2ContactConstraint;
 typedef struct b2ContactSim b2ContactSim;
 typedef struct b2JointSim b2JointSim;
 typedef struct b2World b2World;
 
-typedef struct b2Softness
+typedef enum b2StepPhase
 {
-	float biasRate;
-	float massScale;
-	float impulseScale;
-} b2Softness;
+	b2_stepIdle,
+	b2_stepBegin,
+	b2_stepCrossPairs,
+	b2_stepSelfPairs,
+	b2_stepCollide,
+	b2_stepSolve,
+	b2_stepFinalize,
+	b2_stepBullets,
+	b2_stepSensors,
+} b2StepPhase;
 
+typedef struct b2StepTask
+{
+	b2TaskCallbackFcn* fcn;
+	void* context;
+	b2StepContext* stepContext;
+} b2StepTask;
+
+typedef struct b2WorkerContext
+{
+	b2StepContext* context;
+	int workerIndex;
+} b2WorkerContext;
+
+#define B2_STEP_TASK_CAPACITY ( B2_MAX_WORKERS + 2 )
+
+// Solver stages. Prepare joints and prepare contacts are split up
+// because there is no need to store joint impulses.
 typedef enum b2SolverStageType
 {
 	b2_stagePrepareJoints,
@@ -45,35 +117,118 @@ typedef enum b2SolverBlockType
 	b2_graphContactBlock
 } b2SolverBlockType;
 
-// Each block of work has a sync index that gets incremented when a worker claims the block. This ensures only a single worker
-// claims a block, yet lets work be distributed dynamically across multiple workers (work stealing). This also reduces contention
-// on a single block index atomic. For non-iterative stages the sync index is simply set to one. For iterative stages (solver
-// iteration) the same block of work is executed once per iteration and the atomic sync index is shared across iterations, so it
-// increases monotonically.
+// Solver block describes a multithreaded unit of work.
 typedef struct b2SolverBlock
 {
 	int startIndex;
-	int16_t count;
-	int16_t blockType; // b2SolverBlockType
-	// todo consider false sharing of this atomic
-	b2AtomicInt syncIndex;
+	uint16_t count;
+	// b2SolverBlockType
+	uint8_t blockType;
+	uint8_t colorIndex;
 } b2SolverBlock;
 
+// A unit of multithreaded work along with atomic synchronization. The syncIndex grows
+// monotonically allowing the solver block to be re-used across sub-steps.
+typedef struct b2SyncBlock
+{
+	b2SolverBlock block;
+	b2AtomicInt syncIndex;
+	char padding[64 - sizeof( b2SolverBlock ) - sizeof( b2AtomicInt )];
+} b2SyncBlock;
+
 // Each stage must be completed before going to the next stage.
-// Non-iterative stages use a stage instance once while iterative stages re-use the same instance each iteration.
+// Non-iterative stages use a stage instance once while iterative stages re-use the same
+// instance each iteration.
 typedef struct b2SolverStage
 {
+	b2SyncBlock* blocks;
 	b2SolverStageType type;
-	b2SolverBlock* blocks;
 	int blockCount;
-	int colorIndex;
-	// todo consider false sharing of this atomic
+	uint8_t colorIndex;
+	char padding1[64];
 	b2AtomicInt completionCount;
+	char padding2[64];
 } b2SolverStage;
 
-// Context for a time step. Recreated each time step.
+// Constraint softness
+typedef struct b2Softness
+{
+	float biasRate;
+	float massScale;
+	float impulseScale;
+} b2Softness;
+
+// Prepare/store run as a flat parallel-for over the whole wide-constraint
+// range. Each span maps a slice of that range back to the color's
+// contact sims so workers can decode flat wide-slot indices without touching
+// graph state. The spans array has one entry per active color plus a sentinel
+// whose start == wideContactCount.
+typedef struct b2ContactPrepareSpan
+{
+	int start;
+	int count;
+	b2ContactSim* contacts;
+} b2ContactPrepareSpan;
+
+// Similar for the narrow phase.
+typedef struct b2ContactCollideSpan
+{
+	int start;
+	b2ContactSim* contacts;
+} b2ContactCollideSpan;
+
+// Similar for joints
+typedef struct b2JointPrepareSpan
+{
+	int start;
+	int count;
+	b2JointSim* joints;
+} b2JointPrepareSpan;
+
+// Context for a time step. Owned by the world and reset each time step.
 typedef struct b2StepContext
 {
+	b2StepPhase phase;
+	bool pairsUpdated;
+	bool treeStaged;
+	bool treeLaunched;
+	bool solveSkipped;
+	bool joinTree;
+	bool signalSemaphores;
+
+	int batchTaskBase;
+	int batchTaskCount;
+	int taskCount;
+	int enqueueCount;
+
+	b2Task tasks[B2_STEP_TASK_CAPACITY];
+	b2StepTask stepTasks[B2_STEP_TASK_CAPACITY];
+
+	b2ParallelForShared parallelFor;
+	b2ParallelForTask parallelForTasks[B2_MAX_WORKERS];
+	b2WorkerContext workerContexts[B2_MAX_WORKERS];
+
+	b2Semaphore* batchSemaphore;
+	b2Semaphore* treeSemaphore;
+
+	uint64_t stepTicks;
+	uint64_t pairTicks;
+	uint64_t collideTicks;
+	uint64_t solveTicks;
+	uint64_t constraintTicks;
+	uint64_t transformTicks;
+	uint64_t bulletTicks;
+	uint64_t sensorTicks;
+
+	int awakeBodyCount;
+	int collideContactCount;
+
+	b2SyncBlock* bodyBlocks;
+	b2SyncBlock* contactBlocks;
+	b2SyncBlock* jointBlocks;
+	b2SyncBlock* graphBlocks;
+	b2ContactConstraint* overflowContacts;
+
 	// time step
 	float dt;
 
@@ -109,31 +264,50 @@ typedef struct b2StepContext
 	int* bulletBodies;
 	b2AtomicInt bulletBodyCount;
 
-	// joint pointers for simplified parallel-for access.
-	b2JointSim** joints;
+	b2AtomicInt anyRestitution;
 
-	// contact pointers for simplified parallel-for access.
-	// - parallel-for collide with no gaps
-	// - parallel-for prepare and store contacts with NULL gaps for SIMD remainders
-	// despite being an array of pointers, these are contiguous sub-arrays corresponding
-	// to constraint graph colors
-	b2ContactSim** contacts;
+	// Graph color spans for the narrow-phase, includes non-touching contacts as well.
+	b2ContactCollideSpan collideSpans[B2_GRAPH_COLOR_COUNT + 2];
 
-	struct b2ContactConstraintSIMD* simdContactConstraints;
+	// Flat view of the wide contact constraint array used by prepare and store.
+	// prepareSpans has activeColorCount + 1 entries, the last being a sentinel
+	// at wideContactCount. wideContactConstraints is the contiguous base
+	// pointer; per-color slices live at colors[i].wideConstraints.
+	void* wideContactConstraints;
+	b2ContactPrepareSpan contactPrepareSpans[B2_GRAPH_COLOR_COUNT + 1];
+	int wideContactCount;
+
+	b2JointPrepareSpan jointPrepareSpans[B2_GRAPH_COLOR_COUNT + 1];
+	int jointCount;
+
 	int activeColorCount;
 	int workerCount;
 
 	b2SolverStage* stages;
 	int stageCount;
+	int orchestratorIndex;
 	bool enableWarmStarting;
 
-	// todo padding to prevent false sharing
-	char dummy1[64];
+	// padding to prevent false sharing
+	char padding1[64];
 
+	// This atomic is central to multi-threaded solver task synchronization.
+	// It prevents ABA problems by monotonically growing as the solver advances.
+	// This means a delayed worker thread will catch up without repeating already completed
+	// work (causing a race condition).
 	// sync index (16-bits) | stage type (16-bits)
 	b2AtomicU32 atomicSyncBits;
 
-	char dummy2[64];
+	// padding to prevent false sharing
+	char padding2[64];
+
+	b2AtomicInt orchestratorClaimed;
+
+	// padding to prevent false sharing
+	char padding3[64];
+
+	b2AtomicInt pendingCount;
+	b2AtomicInt treePending;
 
 } b2StepContext;
 
@@ -181,4 +355,7 @@ static inline b2Softness b2MakeSoft( float hertz, float zeta, float h )
 	};
 }
 
-void b2Solve( b2World* world, b2StepContext* stepContext );
+bool b2BeginSolve( b2World* world, b2StepContext* stepContext );
+void b2BeginFinalize( b2World* world, b2StepContext* stepContext );
+void b2BeginBullets( b2World* world, b2StepContext* stepContext );
+void b2EndBullets( b2World* world, b2StepContext* stepContext );

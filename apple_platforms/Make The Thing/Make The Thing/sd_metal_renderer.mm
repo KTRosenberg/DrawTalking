@@ -394,9 +394,9 @@ static float64 get_aspect_ratio(void)
         UIInterfaceOrientation interface_orientation;
 //        UIInterfaceOrientation interface_orientation = [[[[[UIApplication sharedApplication] windows] firstObject] windowScene] interfaceOrientation];
         
-        interface_orientation = [((UIWindowScene*)[[[UIApplication sharedApplication] connectedScenes] anyObject]) interfaceOrientation];
+        interface_orientation = [((UIWindowScene*)[[[UIApplication sharedApplication] connectedScenes] anyObject]) effectiveGeometry].interfaceOrientation;
         
-        orientation = interface_orientation;
+        orientation = UIInterfaceOrientationUnknown;
         
         
         _session = nil;
@@ -2589,10 +2589,13 @@ static float64 get_aspect_ratio(void)
                                     //[self _updateAnchorsWithFrame:currentFrame];
                                     [self _updateCapturedImageTexturesWithFrame:currentFrame];
                                     
-                                    if (_viewport_size_did_change) {
-                                        
-                                        
-                                        [self _updateImagePlaneWithFrame:currentFrame];
+                                    {
+                                        auto interface_orientation = [((UIWindowScene*)[[[UIApplication sharedApplication] connectedScenes] anyObject]) effectiveGeometry].interfaceOrientation;
+                                           
+                                        if ((orientation != interface_orientation) || _viewport_size_did_change) {
+                                            orientation = interface_orientation;
+                                            [self _updateImagePlaneWithFrame:currentFrame];
+                                        }
                                     }
                                     
                                     
@@ -3402,13 +3405,13 @@ static float64 get_aspect_ratio(void)
 //            }
 
             
-
-            
             renderEncoder = nil;
             main_render_encoder = nil;
         }
         
-        
+#if TARGET_OS_SIMULATOR
+#error "Note: Simulator not supported"
+#endif
         // Schedule a present once the framebuffer is complete using the current drawable
         command_buffer = main_command_buffer;
         [command_buffer presentDrawable:view.currentDrawable afterMinimumDuration:MTT_TIMESTEP];
@@ -4051,10 +4054,10 @@ static float64 get_aspect_ratio(void)
 
 #if !TARGET_OS_OSX
 
-- (ARSession*_Nonnull) ARSession_get {
+- (ARSession* _Nullable) ARSession_get {
     return self->_session;
 }
-- (void) ARSession_set:(ARSession*_Nonnull) session {
+- (void) ARSession_set:(ARSession* _Nullable) session {
     self->_session = session;
 }
 

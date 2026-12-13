@@ -31,9 +31,15 @@ void HSVtoRGB(int H, double S, double V, float64 output[3]);
 
 vec4 HSVtoRGBinplace(int H, double S, double V, float64 alpha);
 
-inline vec4 RGBint_toRGBfloat(vec4 rgbint)
+inline vec4 RGBint_to_RGBfloat(vec4 rgbint)
 {
     return vec4(rgbint.r/255.0f, rgbint.g/255.0f, rgbint.b/255.0f, rgbint.a/255.0f);
+}
+
+inline vec4 RGBfloat_to_RGBint(vec4 rgbfloat)
+{
+    return vec4(
+                m::clamp((uint32)(rgbfloat.r * 255), (uint32)0, (uint32)255), m::clamp((uint32)(rgbfloat.g * 255), (uint32)0, (uint32)255), m::clamp((uint32)(rgbfloat.b * 255), (uint32)0, (uint32)255), m::clamp((uint32)(rgbfloat.a * 255), (uint32)0, (uint32)255));
 }
 
 namespace color {
@@ -46,7 +52,7 @@ static const vec4 GREEN   = {0.0, 1.0, 0.0, 1.0};
 static const vec4 CYAN    = {0.0, 1.0, 1.0, 1.0};
 static const vec4 BLACK   = {0.0, 0.0, 0.0, 1.0};
 static const vec4 BLUE    = {0.0, 0.0, 1.0, 1.0};
-static const vec4 SYSTEM_BLUE = {RGBint_toRGBfloat(vec4(0, 181, 204, 255))};
+static const vec4 SYSTEM_BLUE = {RGBint_to_RGBfloat(vec4(0, 181, 204, 255))};
 static const vec4 CLEAR   = {0.0, 0.0, 0.0, 0.0};
 static const vec4 ORANGE   = {1.0, 165.0f/255.0f, 0.0, 1.0};
 

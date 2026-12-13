@@ -11,8 +11,8 @@ import spacy.symbols
 from   spacy import displacy
 from   spacy.matcher import Matcher
 from   spacy.util import filter_spans
-
-
+import warnings
+warnings.filterwarnings("ignore", category=UserWarning, message=".*pkg_resources is deprecated.*")
 
 import nltk
 from nltk.corpus import wordnet as wn
@@ -118,7 +118,7 @@ def run():
         sys.stderr.write("Loaded model successfully")
         sys.stderr.flush()
     except Exception as e:
-        sys.stdout.write(json.dumps({"msg" : 'LINGUA_INITIALIZATION_FAILED'}))
+        sys.stdout.write(json.dumps({"msg" : 'LINGUA_INITIALIZATION_FAILED', "err" : str(e)}))
         sys.stderr.flush()
         return
 

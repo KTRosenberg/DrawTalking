@@ -25,4 +25,7 @@ void Extension_Server_deinit(Extension_Server_Frontend* serv);
 
 void Extension_Server_write(Extension_Server_Frontend* serv, cstring msg, usize length);
 
+#define EXTENSION_SERVER_MESSAGE_END_DELIMITER @"\x1f"
+#define EXTENSION_SERVER_MESSAGE_END_DELIMITER_AS_BYTE 0x1f
+
 #endif /* extension_server_hpp */

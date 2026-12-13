@@ -1,4 +1,4 @@
-# DrawTalking
+# Make The Thing - DrawTalking
 - A prototype for building interactive worlds and telling stories at the same time by sketching and speaking
 - [**UIST 2024 research publication**: "DrawTalking: Building Interactive Worlds by Sketching and Speaking"](https://dl.acm.org/doi/10.1145/3654777.3676334)
 - (Also a main component of my Ph.D. thesis.)
@@ -6,11 +6,7 @@
 - **Outreach**: please feel free to reach-out! (Use the e-mail on the website) I'm open to collaborations and conversations.
 - **Questions**: as part of outreach, I'm happy to answer questions. The best starter documentation is on the web-page.
 
-
-
-https://github.com/user-attachments/assets/e43605af-f2cd-40a7-b78a-08faa7dc4354
-
-
+https://github.com/user-attachments/assets/1415327b-cb12-45f1-9be3-7a809f6ecab7
 
 ## Contents
 - [Materials](#materials)
@@ -80,12 +76,12 @@ https://github.com/user-attachments/assets/e43605af-f2cd-40a7-b78a-08faa7dc4354
 - The main set-up is an iPad client with a mac serverside. The intended user experience configuration is an iPad Pro (M2 or M4) connected with a mac computer with an M1 chip or later. A macOS-only version is also available.
 
 #### Hardware Requirements for Server-Side
-- Apple computer with M1+ chip running macOS 15.5
-- Getting a version of the server running on other operating systems may be possible, but for now, this is untested.
+- Apple computer with M1+ chip running macOS 15.5 or later
+- Getting a version of the server running on other operating systems should be possible, but for now, this is untested.
 
 #### Hardware Requirements for Client-Side
-- iPad version: Apple iPad M1 or later and Apple Pencil running iPadOS 18.4 or later; intended experience tested for iPad Pro M2, M4 (Other M non-pro models should work, but with different UI layouts that the one used for the demo. M1 should work, but with reduced hover support and no squeeze support. The squeeze on the pencil pro for M4 activates a speech command so you don't have to press the button, but otherwise an M2 or M1 is fine.)
-- macOS version: Apple computer with M1+ chip running macOS 15.4.1+.
+- iPad version: Apple iPad M1 or later and Apple Pencil running iPadOS 18.6 or later; intended experience tested for iPad Pro M2, M4 (Other M non-pro models should work, but with different UI layouts that the one used for the demo. M1 should work, but with reduced hover support and no squeeze support. The squeeze on the pencil pro for M4 activates a speech command so you don't have to press the button, but otherwise an M2 or M1 is fine.)
+- macOS version: Apple computer with M1+ chip running macOS 15.5+.
 
 #### Preparing to Build Client Application
 ### Xcode Project for Client Application (steps on macOS Desktop)
@@ -93,7 +89,8 @@ https://github.com/user-attachments/assets/e43605af-f2cd-40a7-b78a-08faa7dc4354
 - download Xcode (version 16.4, or the version with an SDK matching your OS.) and command line tools from the Apple developer website [https://developer.apple.com/xcode/](https://developer.apple.com/xcode/)
 - make sure you're logged-in with an Apple ID in Xcode / set-up building projects with your Apple ID (Xcode > settings > accounts, add an account if you haven't). You do not need to be enrolled in the Apple developer program to use your Apple ID.
 - from the project root, find and open the Xcode project at [/apple_platforms/Make The Thing/Make The Thing.xcodeproj](</apple_platforms/Make The Thing/Make The Thing.xcodeproj>).
-- in Xcode, go to the signing page in the project for both macOS and iPadOS targets by clicking `Make The Thing` in the left menu (at the top), and then selecting `Make The Thing` in the TARGETS list. In the top horizontal menu, pick `signing and capabilities`. Switch your Team, and change bundle name to use your own name. (it could be a free non-developer account available with an Apple ID, not just the developer program one).
+- in Xcode, go to settings, locations, and make sure the command line tools are set to the SDK for your Xcode installation.
+- continuing in Xcode, go to the signing page in the project for both macOS and iPadOS targets by clicking `Make The Thing` in the left menu (at the top), and then selecting `Make The Thing` in the TARGETS list. In the top horizontal menu, pick `signing and capabilities`. Switch your Team, and change bundle name to use your own name. (it could be a free non-developer account available with an Apple ID, not just the developer program one).
 - Note: if you try to build with the play button without setting-up signing and teams, there will be an error with a red icon or a message. Click these to be taken to the correct page.
 - Set your iPad to developer mode to support building to it: 
 - optional: pick the target device (iPad or mac) at the top of the window. There should be a "Make The Thing" button, which means the iPadOS version is selected. Click the button and switch it to the macOS option in the drop-down menu if you'd like the developer macOS standalone version (not recommended since the best experience is with the iPad version). Select your device by using the button beside the "Make The Thing" button to open a drop-down menu. You should plug an iPad-in with a thunderbolt cable so Xcode can copy the project to your iPad. Follow these directions: [https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
@@ -111,16 +108,15 @@ https://github.com/user-attachments/assets/e43605af-f2cd-40a7-b78a-08faa7dc4354
       `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
       - When the rust installation process is done, close/reopen a new terminal window for the quickest way to proceed with the rust toolchain enabled. Make sure the command `rustc` works.
   - in the terminal, change the directory to the root project directory and down to the `serverside_common` directory
-  - download `coreferee_container` from [https://drive.google.com/file/d/1RvvZFpmfc7EoUzhnlv8-BygMx4nOG3Nw/view?usp=sharing](https://drive.google.com/file/d/1RvvZFpmfc7EoUzhnlv8-BygMx4nOG3Nw/view?usp=sharing) and unzip it into `serverside_common` (This is a minimal preserved clone of the [coreferee repository](https://github.com/richardpaulhudson/coreferee?tab=readme-ov-file#version-120). Version 1.2.0 and no later are required.)
   - run the main installation script with the command (This installs all Python dependencies in isolation using a virual environment.):
-    `. ./init-macos-arm64.zh`
+    `. ./init-macos-arm64.zsh`
     - NOTE: the initial dot before specifying the script is important to make sure the script runs in the correct environment. 
 
 ## Running
 - start the server on your desktop by starting at the project root directory in the terminal and changing to the sub-directory: `serverside_common`.
 - run the server with
 
-  `./run-macos-arm64.zh`
+  `./run-macos-arm64.zsh`
 - Start-up takes a short amount of time. The server (called "Lingua") prints `Loaded model successfully` to the screen after a series of `initializing Lingua ...` print-outs. When start-up is done, you'll see a printout for "Ready!" At this point, the server is ready to connect. The next steps refer to building or starting the client application.
 - in Xcode, build the client application for the desired target (iPad or macOS), or if it's been built already, you can open the application on your iPad or mac without Xcode by searching for `Make The Thing` in Spotlight. (For free accounts as opposed to Apple developer program accounts, you may need to rebuild every so often.). The iPad should be connected to the mac ideally with a thunderbolt cable when building the first time. Afterwards, the application will be on the iPad.
 - the very first time building may ask for permission to use features such as speech recognition. Accept these. On macos, you'll be asked to set the data directory. The default Documents folder is fine.

@@ -9,5 +9,6 @@
 #ifndef music_h
 #define music_h
 
+#include "miniaudio.h"
 
 #endif /* music_h */

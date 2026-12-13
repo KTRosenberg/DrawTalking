@@ -71,8 +71,8 @@
 		A60368862443DC8500C31C4B /* MTTViewController_Swift.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60368852443DC8500C31C4B /* MTTViewController_Swift.swift */; };
 		A60368902443DD0C00C31C4B /* make_the_thing_main.mm in Sources */ = {isa = PBXBuildFile; fileRef = A60368882443DD0C00C31C4B /* make_the_thing_main.mm */; };
 		A60368922443DD0C00C31C4B /* speech_recognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A603688F2443DD0C00C31C4B /* speech_recognition.swift */; };
-		A607EDC0295CC699008FAFDD /* miniaudio.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A607EDBF295CC699008FAFDD /* miniaudio.cpp */; };
-		A607EDC1295CC699008FAFDD /* miniaudio.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A607EDBF295CC699008FAFDD /* miniaudio.cpp */; };
+		A607EDC0295CC699008FAFDD /* miniaudio.mm in Sources */ = {isa = PBXBuildFile; fileRef = A607EDBF295CC699008FAFDD /* miniaudio.mm */; };
+		A607EDC1295CC699008FAFDD /* miniaudio.mm in Sources */ = {isa = PBXBuildFile; fileRef = A607EDBF295CC699008FAFDD /* miniaudio.mm */; };
 		A60A59AF27B5A54C001E4E99 /* GestureProcessing.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A60A59A927B5A54C001E4E99 /* GestureProcessing.cpp */; };
 		A60A59B027B5A54C001E4E99 /* GestureProcessing.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A60A59A927B5A54C001E4E99 /* GestureProcessing.cpp */; };
 		A60A59B127B5A54C001E4E99 /* MicroDollar.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A60A59AA27B5A54C001E4E99 /* MicroDollar.cpp */; };
@@ -96,10 +96,12 @@
 		A617D79827F2A01E00C14688 /* thing_lib.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A617D79627F2A01E00C14688 /* thing_lib.cpp */; };
 		A617D79927F2A01E00C14688 /* thing_lib.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A617D79627F2A01E00C14688 /* thing_lib.cpp */; };
 		A61B106B29F742B000BB09DC /* shader_playground.hpp in Headers */ = {isa = PBXBuildFile; fileRef = A61B106A29F742B000BB09DC /* shader_playground.hpp */; settings = {ATTRIBUTES = (Private, ); }; };
-		A61B106F29F790F800BB09DC /* dynamic_main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0EC29D7F1F00042D30A /* dynamic_main.cpp */; };
+		A61B106F29F790F800BB09DC /* dynamic_main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0EC29D7F1F00042D30A /* dynamic_main.cpp */; settings = {COMPILER_FLAGS = "-Wno-unreachable-code"; }; };
 		A61B4A04290A16CE004DCA98 /* GCDAsyncSocket.m in Sources */ = {isa = PBXBuildFile; fileRef = A61B4A03290A16CE004DCA98 /* GCDAsyncSocket.m */; };
 		A61B4A06290A1822004DCA98 /* GCDAsyncSocket.m in Sources */ = {isa = PBXBuildFile; fileRef = A61B4A05290A1822004DCA98 /* GCDAsyncSocket.m */; };
 		A61F743D24A3B3E10067E6A0 /* stratadraw_platform_apple.mm in Sources */ = {isa = PBXBuildFile; fileRef = A61F743C24A3B3E10067E6A0 /* stratadraw_platform_apple.mm */; };
+		A620F938306082BD005A8A8A /* external_interop.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A620F937306082BD005A8A8A /* external_interop.cpp */; };
+		A620F939306082BD005A8A8A /* external_interop.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A620F937306082BD005A8A8A /* external_interop.cpp */; };
 		A6299A76244699FE00C29529 /* c_library.c in Sources */ = {isa = PBXBuildFile; fileRef = A6299A75244699FE00C29529 /* c_library.c */; };
 		A62D510025390F64008009F4 /* image_platform.mm in Sources */ = {isa = PBXBuildFile; fileRef = A62D50FF25390F64008009F4 /* image_platform.mm */; };
 		A6345361275F001E00CB063A /* MTLTexture+Z.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6345360275F001E00CB063A /* MTLTexture+Z.swift */; };
@@ -130,15 +132,6 @@
 		A676CB2C24A97D4900C67342 /* TCP_Client.mm in Sources */ = {isa = PBXBuildFile; fileRef = A676CB2B24A97D4900C67342 /* TCP_Client.mm */; };
 		A676CB3524A99C2E00C67342 /* speech_recognition_objc.mm in Sources */ = {isa = PBXBuildFile; fileRef = A676CB3424A99C2E00C67342 /* speech_recognition_objc.mm */; };
 		A67A0AB024AE87B800A8AFC1 /* curve.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67A0AAE24AE87B700A8AFC1 /* curve.cpp */; };
-		A67D4F7F29EA56BF005A279A /* clipper.engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7A29EA56BF005A279A /* clipper.engine.cpp */; };
-		A67D4F8029EA56BF005A279A /* clipper.engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7A29EA56BF005A279A /* clipper.engine.cpp */; };
-		A67D4F8129EA56BF005A279A /* clipper.offset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7D29EA56BF005A279A /* clipper.offset.cpp */; };
-		A67D4F8229EA56BF005A279A /* clipper.offset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7D29EA56BF005A279A /* clipper.offset.cpp */; };
-		A67D4F8329EA56BF005A279A /* clipper.rectclip.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7E29EA56BF005A279A /* clipper.rectclip.cpp */; };
-		A67D4F8429EA56BF005A279A /* clipper.rectclip.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7E29EA56BF005A279A /* clipper.rectclip.cpp */; };
-		A67D4FA029EB8EBE005A279A /* clipper.engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7A29EA56BF005A279A /* clipper.engine.cpp */; };
-		A67D4FA129EB8EBE005A279A /* clipper.offset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7D29EA56BF005A279A /* clipper.offset.cpp */; };
-		A67D4FA229EB8EBE005A279A /* clipper.rectclip.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A67D4F7E29EA56BF005A279A /* clipper.rectclip.cpp */; };
 		A684C8A7261129AA002B5E12 /* collision_defaults.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A684C8A5261129AA002B5E12 /* collision_defaults.cpp */; };
 		A6862B0C25FEC1A4000F1650 /* speech_info_platform.mm in Sources */ = {isa = PBXBuildFile; fileRef = A6862B0B25FEC1A4000F1650 /* speech_info_platform.mm */; };
 		A6868C7A24F629B200A7AC30 /* config.json in Resources */ = {isa = PBXBuildFile; fileRef = A6868C7924F629B200A7AC30 /* config.json */; };
@@ -159,7 +152,7 @@
 		A69550B5288F5CD7001227F5 /* configuration.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A69550B2288F5CD7001227F5 /* configuration.cpp */; };
 		A69550B8288F5F10001227F5 /* color_schemes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A69550B6288F5F10001227F5 /* color_schemes.cpp */; };
 		A69550B9288F5F10001227F5 /* color_schemes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A69550B6288F5F10001227F5 /* color_schemes.cpp */; };
-		A6A9CE4429DB709D0037E627 /* version.hpp in Headers */ = {isa = PBXBuildFile; fileRef = A6A9CE4329DB709D0037E627 /* version.hpp */; settings = {ATTRIBUTES = (Private, ); }; };
+		A6A9CE4429DB709D0037E627 /* dynamic_versioning.hpp in Headers */ = {isa = PBXBuildFile; fileRef = A6A9CE4329DB709D0037E627 /* dynamic_versioning.hpp */; settings = {ATTRIBUTES = (Private, ); }; };
 		A6AD7AB727039C82006B6F64 /* string_intern.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6AD7AB527039C82006B6F64 /* string_intern.cpp */; };
 		A6B1409C2738700100EFBF25 /* AppDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = A6B1409B2738700100EFBF25 /* AppDelegate.mm */; };
 		A6B140A72738700300EFBF25 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A6B140A62738700300EFBF25 /* Assets.xcassets */; };
@@ -278,7 +271,7 @@
 		A6C273A1257483D800119547 /* NotoEmoji-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A6C273A0257483D800119547 /* NotoEmoji-Regular.ttf */; };
 		A6C38E4628924AE500D3718A /* video_recording_platform.mm in Sources */ = {isa = PBXBuildFile; fileRef = A6C38E4528924AE500D3718A /* video_recording_platform.mm */; };
 		A6C38E4B2892503F00D3718A /* CoreMediaIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6C38E492892503F00D3718A /* CoreMediaIO.framework */; };
-		A6C9A0EE29D7F1F00042D30A /* dynamic_main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0EC29D7F1F00042D30A /* dynamic_main.cpp */; };
+		A6C9A0EE29D7F1F00042D30A /* dynamic_main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0EC29D7F1F00042D30A /* dynamic_main.cpp */; settings = {COMPILER_FLAGS = "-Wno-unreachable-code"; }; };
 		A6C9A0EF29D7F1F00042D30A /* dynamic_main.hpp in Headers */ = {isa = PBXBuildFile; fileRef = A6C9A0ED29D7F1F00042D30A /* dynamic_main.hpp */; settings = {ATTRIBUTES = (Private, ); }; };
 		A6C9A0F429D8129F0042D30A /* dynamic_library.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0F229D8129F0042D30A /* dynamic_library.cpp */; };
 		A6C9A0F529D8129F0042D30A /* dynamic_library.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0F229D8129F0042D30A /* dynamic_library.cpp */; };
@@ -313,6 +306,24 @@
 		A6F12B1A2499A7960076E4AB /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6F12B192499A7960076E4AB /* MetalKit.framework */; };
 		A6F12B1C2499A7B40076E4AB /* VideoToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6F12B1B2499A7B30076E4AB /* VideoToolbox.framework */; };
 		A6F12B1E2499A7BD0076E4AB /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6F12B1D2499A7BC0076E4AB /* AVFoundation.framework */; };
+		A6F67BC330843D0200C7DC68 /* dynamic_main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6C9A0EC29D7F1F00042D30A /* dynamic_main.cpp */; settings = {COMPILER_FLAGS = "-Wno-unreachable-code"; }; };
+		A6F67BCF30844BB300C7DC68 /* clipper.offset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BCB30844BB300C7DC68 /* clipper.offset.cpp */; };
+		A6F67BD030844BB300C7DC68 /* clipper.engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BC730844BB300C7DC68 /* clipper.engine.cpp */; };
+		A6F67BD130844BB300C7DC68 /* clipper.rectclip.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BCD30844BB300C7DC68 /* clipper.rectclip.cpp */; };
+		A6F67BD230844BB300C7DC68 /* clipper.offset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BCB30844BB300C7DC68 /* clipper.offset.cpp */; };
+		A6F67BD330844BB300C7DC68 /* clipper.engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BC730844BB300C7DC68 /* clipper.engine.cpp */; };
+		A6F67BD430844BB300C7DC68 /* clipper.rectclip.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BCD30844BB300C7DC68 /* clipper.rectclip.cpp */; };
+		A6F67BD530844BB300C7DC68 /* clipper.offset.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BCB30844BB300C7DC68 /* clipper.offset.cpp */; };
+		A6F67BD630844BB300C7DC68 /* clipper.engine.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BC730844BB300C7DC68 /* clipper.engine.cpp */; };
+		A6F67BD730844BB300C7DC68 /* clipper.rectclip.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F67BCD30844BB300C7DC68 /* clipper.rectclip.cpp */; };
+		A6F67BD830844BB300C7DC68 /* clipper.offset.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BCA30844BB300C7DC68 /* clipper.offset.h */; };
+		A6F67BD930844BB300C7DC68 /* clipper.rectclip.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BCC30844BB300C7DC68 /* clipper.rectclip.h */; };
+		A6F67BDA30844BB300C7DC68 /* clipper.minkowski.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BC930844BB300C7DC68 /* clipper.minkowski.h */; };
+		A6F67BDB30844BB300C7DC68 /* clipper.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BC430844BB300C7DC68 /* clipper.h */; };
+		A6F67BDC30844BB300C7DC68 /* clipper.export.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BC830844BB300C7DC68 /* clipper.export.h */; };
+		A6F67BDD30844BB300C7DC68 /* clipper.version.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BCE30844BB300C7DC68 /* clipper.version.h */; };
+		A6F67BDE30844BB300C7DC68 /* clipper.core.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BC530844BB300C7DC68 /* clipper.core.h */; };
+		A6F67BDF30844BB300C7DC68 /* clipper.engine.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F67BC630844BB300C7DC68 /* clipper.engine.h */; };
 		A6F7545C2A303FDE006F7D7B /* mtt_logging.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F7545B2A303FDE006F7D7B /* mtt_logging.cpp */; };
 		A6F7545D2A303FDE006F7D7B /* mtt_logging.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6F7545B2A303FDE006F7D7B /* mtt_logging.cpp */; };
 		A6F9B25A261E1FB700A34081 /* drawtalk_behavior.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A6EB3A59258D579A0046A44B /* drawtalk_behavior.cpp */; };
@@ -445,8 +456,7 @@
 		A60368882443DD0C00C31C4B /* make_the_thing_main.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = make_the_thing_main.mm; sourceTree = "<group>"; };
 		A603688F2443DD0C00C31C4B /* speech_recognition.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = speech_recognition.swift; sourceTree = "<group>"; };
 		A606905A27B36DBF00A94ABC /* ArduinoJson.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ArduinoJson.h; sourceTree = "<group>"; };
-		A607EDBC295CC615008FAFDD /* miniaudio.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = miniaudio.h; path = "../../../../../../../../Downloads/miniaudio-master/miniaudio.h"; sourceTree = "<group>"; };
-		A607EDBF295CC699008FAFDD /* miniaudio.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = miniaudio.cpp; sourceTree = "<group>"; };
+		A607EDBF295CC699008FAFDD /* miniaudio.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = miniaudio.mm; sourceTree = "<group>"; };
 		A60A59A627B562E9001E4E99 /* easings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = easings.h; sourceTree = "<group>"; };
 		A60A59A827B5A54C001E4E99 /* Recognizer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Recognizer.h; sourceTree = "<group>"; };
 		A60A59A927B5A54C001E4E99 /* GestureProcessing.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GestureProcessing.cpp; sourceTree = "<group>"; };
@@ -476,7 +486,6 @@
 		A61488EE2A0F4D6900A0C4B6 /* color.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = color.hpp; sourceTree = "<group>"; };
 		A61488F32A0F4DA800A0C4B6 /* collision.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = collision.hpp; sourceTree = "<group>"; };
 		A61488F72A0F4DD500A0C4B6 /* concaveman.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = concaveman.h; sourceTree = "<group>"; };
-		A61488F82A0F4DF500A0C4B6 /* earcut.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = earcut.hpp; sourceTree = "<group>"; };
 		A61488F92A0F4ED500A0C4B6 /* robin_hood.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = robin_hood.h; sourceTree = "<group>"; };
 		A616311C2A15E46A0088CAA7 /* c_common.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = c_common.c; sourceTree = "<group>"; };
 		A61631202A15E4830088CAA7 /* make_the_thing.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = make_the_thing.cpp; sourceTree = SOURCE_ROOT; };
@@ -493,6 +502,8 @@
 		A61B4A03290A16CE004DCA98 /* GCDAsyncSocket.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = GCDAsyncSocket.m; path = "Make The Thing/GCD/GCDAsyncSocket.m"; sourceTree = "<group>"; };
 		A61B4A05290A1822004DCA98 /* GCDAsyncSocket.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = GCDAsyncSocket.m; path = "Make The Thing/GCD/GCDAsyncSocket.m"; sourceTree = "<group>"; };
 		A61F743C24A3B3E10067E6A0 /* stratadraw_platform_apple.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = stratadraw_platform_apple.mm; sourceTree = "<group>"; };
+		A620F93330607F6B005A8A8A /* external_interop.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = external_interop.hpp; sourceTree = "<group>"; };
+		A620F937306082BD005A8A8A /* external_interop.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = external_interop.cpp; sourceTree = "<group>"; };
 		A625B95324A188DE00D873F2 /* mtt_core_platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mtt_core_platform.h; sourceTree = "<group>"; };
 		A6299A74244699FE00C29529 /* c_library.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = c_library.h; sourceTree = "<group>"; };
 		A6299A75244699FE00C29529 /* c_library.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = c_library.c; sourceTree = "<group>"; };
@@ -547,17 +558,6 @@
 		A67A0AAE24AE87B700A8AFC1 /* curve.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = curve.cpp; sourceTree = "<group>"; };
 		A67A0AAF24AE87B800A8AFC1 /* curve.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = curve.hpp; sourceTree = "<group>"; };
 		A67A96DD2548D19B0002DCB1 /* sparse_array.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = sparse_array.hpp; sourceTree = "<group>"; };
-		A67D4F7A29EA56BF005A279A /* clipper.engine.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = clipper.engine.cpp; sourceTree = "<group>"; };
-		A67D4F7D29EA56BF005A279A /* clipper.offset.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = clipper.offset.cpp; sourceTree = "<group>"; };
-		A67D4F7E29EA56BF005A279A /* clipper.rectclip.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = clipper.rectclip.cpp; sourceTree = "<group>"; };
-		A67D4F8529EA56E5005A279A /* clipper.offset.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.offset.h; sourceTree = "<group>"; };
-		A67D4F8629EA56E5005A279A /* clipper.engine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.engine.h; sourceTree = "<group>"; };
-		A67D4F8729EA56E5005A279A /* clipper.core.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.core.h; sourceTree = "<group>"; };
-		A67D4F8829EA56E5005A279A /* clipper.minkowski.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.minkowski.h; sourceTree = "<group>"; };
-		A67D4F8929EA56E5005A279A /* clipper.export.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.export.h; sourceTree = "<group>"; };
-		A67D4F8A29EA56E5005A279A /* clipper.rectclip.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.rectclip.h; sourceTree = "<group>"; };
-		A67D4F8B29EA56E5005A279A /* clipper.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = clipper.h; sourceTree = "<group>"; };
-		A67D4F8C29EA6CD7005A279A /* clipper_types.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper_types.h; sourceTree = "<group>"; };
 		A6845F9F24B41EEC00652F84 /* RamerDouglasPeucker.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = RamerDouglasPeucker.hpp; sourceTree = "<group>"; };
 		A684C8A5261129AA002B5E12 /* collision_defaults.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = collision_defaults.cpp; sourceTree = "<group>"; };
 		A684C8A6261129AA002B5E12 /* collision_defaults.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = collision_defaults.hpp; sourceTree = "<group>"; };
@@ -586,6 +586,7 @@
 		A69550B6288F5F10001227F5 /* color_schemes.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = color_schemes.cpp; sourceTree = "<group>"; };
 		A69550B7288F5F10001227F5 /* color_schemes.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = color_schemes.hpp; sourceTree = "<group>"; };
 		A69550BA288F6A52001227F5 /* file_system_platform_private.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = file_system_platform_private.hpp; sourceTree = "<group>"; };
+		A698DEB13071A0A100241C3E /* miniaudio.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = miniaudio.h; sourceTree = "<group>"; };
 		A69D5C8A25F5641C00C8D3AD /* sparse_array.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = sparse_array.cpp; sourceTree = "<group>"; };
 		A6A3A32324F5DAC80079E686 /* IP_Address_Remote.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = IP_Address_Remote.h; sourceTree = "<group>"; };
 		A6A3B01E297CE1F6007AB310 /* shared_shader_types.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = shared_shader_types.hpp; sourceTree = "<group>"; };
@@ -594,7 +595,7 @@
 		A6A5F0E625898921002E577A /* expr_test.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = expr_test.cpp; sourceTree = "<group>"; };
 		A6A5F0E725898921002E577A /* expr_test.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = expr_test.hpp; sourceTree = "<group>"; };
 		A6A885C6259BBE7200FAC5E0 /* render_layer_labels.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = render_layer_labels.hpp; sourceTree = "<group>"; };
-		A6A9CE4329DB709D0037E627 /* version.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = version.hpp; sourceTree = "<group>"; };
+		A6A9CE4329DB709D0037E627 /* dynamic_versioning.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = dynamic_versioning.hpp; sourceTree = "<group>"; };
 		A6AD7AB527039C82006B6F64 /* string_intern.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = string_intern.cpp; sourceTree = "<group>"; };
 		A6AD7AB627039C82006B6F64 /* string_intern.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = string_intern.hpp; sourceTree = "<group>"; };
 		A6AD7AB8270789B6006B6F64 /* array.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = array.hpp; sourceTree = "<group>"; };
@@ -719,6 +720,18 @@
 		A6F12B1F2499A7C60076E4AB /* Speech.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Speech.framework; path = System/Library/Frameworks/Speech.framework; sourceTree = SDKROOT; };
 		A6F44D1A2620FDC900192CD1 /* drawtalk_definitions_tree.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = drawtalk_definitions_tree.cpp; sourceTree = "<group>"; };
 		A6F44D1B2620FDC900192CD1 /* drawtalk_definitions_tree.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = drawtalk_definitions_tree.hpp; sourceTree = "<group>"; };
+		A6F67BC430844BB300C7DC68 /* clipper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.h; sourceTree = "<group>"; };
+		A6F67BC530844BB300C7DC68 /* clipper.core.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.core.h; sourceTree = "<group>"; };
+		A6F67BC630844BB300C7DC68 /* clipper.engine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.engine.h; sourceTree = "<group>"; };
+		A6F67BC730844BB300C7DC68 /* clipper.engine.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = clipper.engine.cpp; sourceTree = "<group>"; };
+		A6F67BC830844BB300C7DC68 /* clipper.export.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.export.h; sourceTree = "<group>"; };
+		A6F67BC930844BB300C7DC68 /* clipper.minkowski.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.minkowski.h; sourceTree = "<group>"; };
+		A6F67BCA30844BB300C7DC68 /* clipper.offset.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.offset.h; sourceTree = "<group>"; };
+		A6F67BCB30844BB300C7DC68 /* clipper.offset.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = clipper.offset.cpp; sourceTree = "<group>"; };
+		A6F67BCC30844BB300C7DC68 /* clipper.rectclip.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.rectclip.h; sourceTree = "<group>"; };
+		A6F67BCD30844BB300C7DC68 /* clipper.rectclip.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = clipper.rectclip.cpp; sourceTree = "<group>"; };
+		A6F67BCE30844BB300C7DC68 /* clipper.version.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = clipper.version.h; sourceTree = "<group>"; };
+		A6F67C9530845AC200C7DC68 /* earcut.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = earcut.hpp; sourceTree = "<group>"; };
 		A6F7545B2A303FDE006F7D7B /* mtt_logging.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = mtt_logging.cpp; sourceTree = "<group>"; };
 		A6F9B268261E362100A34081 /* drawtalk_world.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = drawtalk_world.hpp; sourceTree = "<group>"; };
 		A6FAEE89258C29F200D5E1B5 /* drawtalk_language_analysis.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = drawtalk_language_analysis.cpp; sourceTree = "<group>"; };
@@ -862,7 +875,7 @@
 				A6F7545B2A303FDE006F7D7B /* mtt_logging.cpp */,
 				A6D24E2529E639F9005C39CF /* regular_expr.cpp */,
 				A6D24E2629E639F9005C39CF /* regular_expr.hpp */,
-				A6A9CE4329DB709D0037E627 /* version.hpp */,
+				A6A9CE4329DB709D0037E627 /* dynamic_versioning.hpp */,
 				A693BC6829D92361002EB51C /* misc_platform.hpp */,
 				A693BC6929D923A3002EB51C /* misc.cpp */,
 				A693BC6A29D923A3002EB51C /* misc.hpp */,
@@ -897,12 +910,12 @@
 				A6BBA5B42777F26B00CA8EDC /* extension_server.cpp */,
 				A6BBA5B32777DE8000CA8EDC /* extension_server.h */,
 				A61488F72A0F4DD500A0C4B6 /* concaveman.h */,
+				A6F67C9530845AC200C7DC68 /* earcut.hpp */,
 				A61488ED2A0F4D6900A0C4B6 /* color.cpp */,
 				A61488EE2A0F4D6900A0C4B6 /* color.hpp */,
 				A6BBA5B52777F26B00CA8EDC /* extension_server.hpp */,
 				A6BBA5B82777F2D800CA8EDC /* extension_server_platform.h */,
 				A6BBA5B02777DE6500CA8EDC /* extension_server.mm */,
-				A61488F82A0F4DF500A0C4B6 /* earcut.hpp */,
 				A6C09BE2285A640400AB7CB1 /* remote_peers.cpp */,
 				A6C09BE3285A640400AB7CB1 /* remote_peers.hpp */,
 				A6983D5C280B2F680037B91B /* extension_client */,
@@ -967,7 +980,9 @@
 			children = (
 				A629F30724DC7C7D00E0D2EB /* Make The Thing.entitlements */,
 				A61631202A15E4830088CAA7 /* make_the_thing.cpp */,
+				A620F93330607F6B005A8A8A /* external_interop.hpp */,
 				A653200D24B79B9900CA4728 /* drawtalk.cpp */,
+				A620F937306082BD005A8A8A /* external_interop.cpp */,
 				23E50E8826D097B100BE36D7 /* standard_behaviors.cpp */,
 				23E50E8926D097B100BE36D7 /* standard_behaviors.hpp */,
 				23E7114226C05C850026B53F /* number_words_to_values.hpp */,
@@ -1286,17 +1301,17 @@
 		A67D4F7629EA5671005A279A /* clipper2 */ = {
 			isa = PBXGroup;
 			children = (
-				A67D4F8729EA56E5005A279A /* clipper.core.h */,
-				A67D4F8629EA56E5005A279A /* clipper.engine.h */,
-				A67D4F8C29EA6CD7005A279A /* clipper_types.h */,
-				A67D4F8929EA56E5005A279A /* clipper.export.h */,
-				A67D4F8B29EA56E5005A279A /* clipper.h */,
-				A67D4F8829EA56E5005A279A /* clipper.minkowski.h */,
-				A67D4F8529EA56E5005A279A /* clipper.offset.h */,
-				A67D4F8A29EA56E5005A279A /* clipper.rectclip.h */,
-				A67D4F7A29EA56BF005A279A /* clipper.engine.cpp */,
-				A67D4F7D29EA56BF005A279A /* clipper.offset.cpp */,
-				A67D4F7E29EA56BF005A279A /* clipper.rectclip.cpp */,
+				A6F67BC430844BB300C7DC68 /* clipper.h */,
+				A6F67BC530844BB300C7DC68 /* clipper.core.h */,
+				A6F67BC630844BB300C7DC68 /* clipper.engine.h */,
+				A6F67BC730844BB300C7DC68 /* clipper.engine.cpp */,
+				A6F67BC830844BB300C7DC68 /* clipper.export.h */,
+				A6F67BC930844BB300C7DC68 /* clipper.minkowski.h */,
+				A6F67BCA30844BB300C7DC68 /* clipper.offset.h */,
+				A6F67BCB30844BB300C7DC68 /* clipper.offset.cpp */,
+				A6F67BCC30844BB300C7DC68 /* clipper.rectclip.h */,
+				A6F67BCD30844BB300C7DC68 /* clipper.rectclip.cpp */,
+				A6F67BCE30844BB300C7DC68 /* clipper.version.h */,
 			);
 			path = clipper2;
 			sourceTree = "<group>";
@@ -1372,8 +1387,8 @@
 		A6D0DF8A24994B3100F4767A /* miniaudio */ = {
 			isa = PBXGroup;
 			children = (
-				A607EDBC295CC615008FAFDD /* miniaudio.h */,
-				A607EDBF295CC699008FAFDD /* miniaudio.cpp */,
+				A607EDBF295CC699008FAFDD /* miniaudio.mm */,
+				A698DEB13071A0A100241C3E /* miniaudio.h */,
 			);
 			path = miniaudio;
 			sourceTree = "<group>";
@@ -1444,10 +1459,18 @@
 			isa = PBXHeadersBuildPhase;
 			files = (
 				A6C9A0FD29D824600042D30A /* PrefixHeader.pch in Headers */,
+				A6F67BD830844BB300C7DC68 /* clipper.offset.h in Headers */,
+				A6F67BD930844BB300C7DC68 /* clipper.rectclip.h in Headers */,
+				A6F67BDA30844BB300C7DC68 /* clipper.minkowski.h in Headers */,
+				A6F67BDB30844BB300C7DC68 /* clipper.h in Headers */,
+				A6F67BDC30844BB300C7DC68 /* clipper.export.h in Headers */,
+				A6F67BDD30844BB300C7DC68 /* clipper.version.h in Headers */,
+				A6F67BDE30844BB300C7DC68 /* clipper.core.h in Headers */,
+				A6F67BDF30844BB300C7DC68 /* clipper.engine.h in Headers */,
 				A6C9A0FB29D81C610042D30A /* dynamic_library_shared.hpp in Headers */,
 				A6BF44572A9040E90080560B /* flecs_options.h in Headers */,
 				A6C9A10529D827F90042D30A /* dynamic_api.hpp in Headers */,
-				A6A9CE4429DB709D0037E627 /* version.hpp in Headers */,
+				A6A9CE4429DB709D0037E627 /* dynamic_versioning.hpp in Headers */,
 				A6BF44592A90424C0080560B /* flecs_new.h in Headers */,
 				A6C9A0F629D8129F0042D30A /* dynamic_library.hpp in Headers */,
 				A61B106B29F742B000BB09DC /* shader_playground.hpp in Headers */,
@@ -1754,6 +1777,7 @@
 				"",
 				"",
 				"",
+				"",
 			);
 		};
 		A694420C2597FFD600B039C9 /* ShellScript */ = {
@@ -1766,6 +1790,7 @@
 				"        ./update_libs \"np\"",
 				"    popd",
 				"popd ",
+				"",
 				"",
 				"",
 				"",
@@ -1796,7 +1821,7 @@
 				A6299A76244699FE00C29529 /* c_library.c in Sources */,
 				A690B2B827AAF347009EBD4B /* publish_subscribe.cpp in Sources */,
 				A6888689289500890078DFE8 /* video_recording_platform.mm in Sources */,
-				A607EDC0295CC699008FAFDD /* miniaudio.cpp in Sources */,
+				A607EDC0295CC699008FAFDD /* miniaudio.mm in Sources */,
 				A61488FA2A0F779400A0C4B6 /* LineRenderer.cpp in Sources */,
 				A61B106F29F790F800BB09DC /* dynamic_main.cpp in Sources */,
 				23CF8ACA26E2FC9D006E3651 /* string_intern.c in Sources */,
@@ -1889,11 +1914,12 @@
 				231084FC26ACF05600CE6F13 /* pcg-rngs-16.c in Sources */,
 				A647948E2A958C54003B276C /* user_testing.mm in Sources */,
 				A62D510025390F64008009F4 /* image_platform.mm in Sources */,
-				A67D4F7F29EA56BF005A279A /* clipper.engine.cpp in Sources */,
-				A67D4F8129EA56BF005A279A /* clipper.offset.cpp in Sources */,
-				A67D4F8329EA56BF005A279A /* clipper.rectclip.cpp in Sources */,
+				A620F939306082BD005A8A8A /* external_interop.cpp in Sources */,
 				A6D04A2427406D42002E3877 /* image.cpp in Sources */,
 				2310850226ACF05600CE6F13 /* pcg-output-8.c in Sources */,
+				A6F67BD230844BB300C7DC68 /* clipper.offset.cpp in Sources */,
+				A6F67BD330844BB300C7DC68 /* clipper.engine.cpp in Sources */,
+				A6F67BD430844BB300C7DC68 /* clipper.rectclip.cpp in Sources */,
 				A6BF445B2A9042C00080560B /* flecs_lib.c in Sources */,
 				A69550B4288F5CD7001227F5 /* configuration.cpp in Sources */,
 				A6D36E5B2571B9E50035F955 /* nanovg_mtl.m in Sources */,
@@ -1916,10 +1942,11 @@
 			isa = PBXSourcesBuildPhase;
 			files = (
 				A6B140AD2738700300EFBF25 /* main.mm in Sources */,
+				A6F67BC330843D0200C7DC68 /* dynamic_main.cpp in Sources */,
 				A68886882894FFC50078DFE8 /* video_recording.mm in Sources */,
 				A6B1409C2738700100EFBF25 /* AppDelegate.mm in Sources */,
 				A6B140E927389BB600EFBF25 /* c_library.c in Sources */,
-				A607EDC1295CC699008FAFDD /* miniaudio.cpp in Sources */,
+				A607EDC1295CC699008FAFDD /* miniaudio.mm in Sources */,
 				A690B2B927AAF347009EBD4B /* publish_subscribe.cpp in Sources */,
 				A616311E2A15E46A0088CAA7 /* c_common.c in Sources */,
 				A6383F6A274D87A600F7C46D /* clipboard_platform.mm in Sources */,
@@ -1929,7 +1956,6 @@
 				A6D04A352740B734002E3877 /* file_system_platform.mm in Sources */,
 				A6B140FF2738A56D00EFBF25 /* image_platform.mm in Sources */,
 				A64D60692A17451F0073A392 /* sort.cpp in Sources */,
-				A67D4F8429EA56BF005A279A /* clipper.rectclip.cpp in Sources */,
 				A693BC6C29D923A3002EB51C /* misc.cpp in Sources */,
 				A6C38E4628924AE500D3718A /* video_recording_platform.mm in Sources */,
 				A647948F2A958C54003B276C /* user_testing.mm in Sources */,
@@ -1950,6 +1976,9 @@
 				A6B146532738B84900EFBF25 /* thing.cpp in Sources */,
 				A6B146422738B71D00EFBF25 /* stratadraw_platform_apple.mm in Sources */,
 				A6B1477427398ABD00EFBF25 /* mtt_main_view_macos.swift in Sources */,
+				A6F67BCF30844BB300C7DC68 /* clipper.offset.cpp in Sources */,
+				A6F67BD030844BB300C7DC68 /* clipper.engine.cpp in Sources */,
+				A6F67BD130844BB300C7DC68 /* clipper.rectclip.cpp in Sources */,
 				A6B1463F2738B6FF00EFBF25 /* memory.mm in Sources */,
 				A6D24E2829E639F9005C39CF /* regular_expr.cpp in Sources */,
 				A6B146732738D9AB00EFBF25 /* string_intern.cpp in Sources */,
@@ -1963,12 +1992,12 @@
 				A6B140F027389F6A00EFBF25 /* RamerDouglasPeucker.cpp in Sources */,
 				A6345362275F001E00CB063A /* MTLTexture+Z.swift in Sources */,
 				A6B146FB2738E55700EFBF25 /* collision_defaults.cpp in Sources */,
+				A620F938306082BD005A8A8A /* external_interop.cpp in Sources */,
 				A6B140FB2738A54E00EFBF25 /* speech_recognition.swift in Sources */,
 				A61488DF2A0F4ADD00A0C4B6 /* memory.cpp in Sources */,
 				A6B1465D2738D78B00EFBF25 /* input.cpp in Sources */,
 				A6B146622738D96400EFBF25 /* pcg-advance-8.c in Sources */,
 				A6B146632738D96600EFBF25 /* pcg-advance-16.c in Sources */,
-				A67D4F8229EA56BF005A279A /* clipper.offset.cpp in Sources */,
 				A6B146642738D96800EFBF25 /* pcg-advance-32.c in Sources */,
 				A67141D32744180E00D3C46E /* scripting.cpp in Sources */,
 				A6B146652738D96A00EFBF25 /* pcg-advance-64.c in Sources */,
@@ -1983,7 +2012,6 @@
 				A6B1466B2738D9A000EFBF25 /* pcg-output-32.c in Sources */,
 				A6B1466C2738D9A000EFBF25 /* pcg-output-64.c in Sources */,
 				A6B1466D2738D9A000EFBF25 /* pcg-output-128.c in Sources */,
-				A67D4F8029EA56BF005A279A /* clipper.engine.cpp in Sources */,
 				A6B1466E2738D9A000EFBF25 /* pcg-rngs-8.c in Sources */,
 				A6B1466F2738D9A000EFBF25 /* pcg-rngs-16.c in Sources */,
 				A6B146702738D9A000EFBF25 /* pcg-rngs-32.c in Sources */,
@@ -2049,9 +2077,9 @@
 				A616311F2A15E46A0088CAA7 /* c_common.c in Sources */,
 				A6C9A0EE29D7F1F00042D30A /* dynamic_main.cpp in Sources */,
 				A6C9A10429D827F90042D30A /* dynamic_api.cpp in Sources */,
-				A67D4FA029EB8EBE005A279A /* clipper.engine.cpp in Sources */,
-				A67D4FA129EB8EBE005A279A /* clipper.offset.cpp in Sources */,
-				A67D4FA229EB8EBE005A279A /* clipper.rectclip.cpp in Sources */,
+				A6F67BD530844BB300C7DC68 /* clipper.offset.cpp in Sources */,
+				A6F67BD630844BB300C7DC68 /* clipper.engine.cpp in Sources */,
+				A6F67BD730844BB300C7DC68 /* clipper.rectclip.cpp in Sources */,
 				A6BF445D2A9042C00080560B /* flecs_lib.c in Sources */,
 				A6C9A0F529D8129F0042D30A /* dynamic_library.cpp in Sources */,
 			);
@@ -2240,7 +2268,7 @@
 				COMPRESS_PNG_FILES = NO;
 				CURRENT_PROJECT_VERSION = 23;
 				DEFINES_MODULE = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_MODULE_VERIFIER = YES;
 				GCC_C_LANGUAGE_STANDARD = c17;
@@ -2253,11 +2281,14 @@
 					CIVET_CLIENT_DISABLE_DEBUG_LOG,
 					"LOG_SIGNPOST_ENABLED=false",
 				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
 				HEADER_SEARCH_PATHS = "";
 				INFOPLIST_FILE = "Make The Thing/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Make The Thing";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.6;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2273,7 +2304,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "Make The Thing/Make The Thing-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_SWIFT3_OBJC_INFERENCE = Off;
@@ -2305,7 +2336,7 @@
 				COMPRESS_PNG_FILES = NO;
 				CURRENT_PROJECT_VERSION = 23;
 				DEFINES_MODULE = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_MODULE_VERIFIER = YES;
 				GCC_C_LANGUAGE_STANDARD = c17;
@@ -2318,11 +2349,14 @@
 					NDEBUG,
 					"LOG_SIGNPOST_ENABLED=false",
 				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
 				HEADER_SEARCH_PATHS = "";
 				INFOPLIST_FILE = "Make The Thing/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Make The Thing";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.6;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -2339,7 +2373,7 @@
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "Make The Thing/Make The Thing-Bridging-Header.h";
 				SWIFT_SWIFT3_OBJC_INFERENCE = Off;
 				SWIFT_VERSION = 5.0;
@@ -2360,8 +2394,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/Make The Thing/Make_The_Thing.pch";
 				INFOPLIST_FILE = "Make The ThingTests/Info.plist";
@@ -2388,8 +2423,9 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/Make The Thing/Make_The_Thing.pch";
 				INFOPLIST_FILE = "Make The ThingTests/Info.plist";
@@ -2415,8 +2451,9 @@
 		A60368782443D72900C31C4B /* Debug configuration for PBXNativeTarget "Make The ThingUITests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/Make The Thing/Make_The_Thing.pch";
 				INFOPLIST_FILE = "Make The ThingUITests/Info.plist";
@@ -2441,8 +2478,9 @@
 		A60368792443D72900C31C4B /* Release configuration for PBXNativeTarget "Make The ThingUITests" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/Make The Thing/Make_The_Thing.pch";
 				INFOPLIST_FILE = "Make The ThingUITests/Info.plist";
@@ -2514,11 +2552,12 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = "Make The Thing macos/Make_The_Thing_macos.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GCC_C_LANGUAGE_STANDARD = c17;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -2527,6 +2566,9 @@
 					"DEBUG=1",
 					"$(inherited)",
 				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
 				HEADER_SEARCH_PATHS = "";
 				INFOPLIST_FILE = "Make The Thing macos/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Make The Thing";
@@ -2572,11 +2614,12 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = "Make The Thing macos/Make_The_Thing_macos.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 7;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GCC_C_LANGUAGE_STANDARD = c17;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
@@ -2587,6 +2630,9 @@
 					NDEBUG,
 					"LOG_SIGNPOST_ENABLED=false",
 				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
 				HEADER_SEARCH_PATHS = "";
 				INFOPLIST_FILE = "Make The Thing macos/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Make The Thing";
@@ -2630,7 +2676,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"DEBUG=1",
 					"$(inherited)",
@@ -2657,7 +2703,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = "Make The Thing macosTests/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -2679,7 +2725,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"DEBUG=1",
 					"$(inherited)",
@@ -2705,7 +2751,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = NSG5W42NW5;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = "Make The Thing macosUITests/Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -2763,6 +2809,9 @@
 					"DEBUG=1",
 					"$(inherited)",
 				);
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/Make\\ The\\ Thing/Box2D/include",
 					"$(SRCROOT)/Make\\ The\\ Thing/Box2D/src",
@@ -2801,6 +2850,9 @@
 				GCC_C_LANGUAGE_STANDARD = c17;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "$(SRCROOT)/Make The Thing macos/PrefixHeader.pch";
+				GCC_WARN_UNUSED_FUNCTION = NO;
+				GCC_WARN_UNUSED_VALUE = NO;
+				GCC_WARN_UNUSED_VARIABLE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/Make\\ The\\ Thing/Box2D/include",
 					"$(SRCROOT)/Make\\ The\\ Thing/Box2D/src",

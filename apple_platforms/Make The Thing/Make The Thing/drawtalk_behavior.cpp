@@ -10,6 +10,12 @@
 #include "drawtalk_behavior.hpp"
 #include "drawtalk.hpp"
 
+#if __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wswitch"
+#endif
+
+
 namespace dt {
 
 void Behavior_Block_Type_Info_init(DrawTalk* dt, Behavior_Block_Type_Info* block_type_info)
@@ -2319,3 +2325,7 @@ void Sketch_Library::remove(Word_Dictionary_Entry* word_entry, mtt::Thing* thing
 }
 
 }
+
+#if __clang__
+#pragma clang diagnostic pop
+#endif

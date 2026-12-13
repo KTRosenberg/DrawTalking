@@ -5,18 +5,23 @@
 //  Created by Toby Rosenberg on 4/1/23.
 //  Copyright © 2023 Toby Rosenberg. All rights reserved.
 //
-
 #include "dynamic_main.hpp"
 
 #include "render_layer_labels.hpp"
 #include "image.hpp"
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
-#include "version.hpp"
+
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
+#include "drawtalk_world.hpp"
+
+#include "dynamic_versioning.hpp"
+
 #else
 #include "drawtalk_world.hpp"
 #define VERSION(name) name
 #define VERSION_NUMBER 0
 #endif
+
+#define DISABLED (1)
 
 #define ENABLE_ALL_TESTS (0)
 
@@ -238,8 +243,30 @@ void* on_unload(void* args)
     return nullptr;
 }
 
+void* on_update_in_timestep(void* args)
+{
+#if DISABLED
+    return nullptr;
+#endif
+    
+    auto* ctx = (mtt::DL_Ctx*)args;
+    MTT_Core* core = ctx->core;
+    
+    DrawTalk_World* const world = static_cast<DrawTalk_World*>(core->user_data);
+    mtt::World* mtt_world = &world->mtt_world;
+    
+    float64 t_seconds = core->time_sim_elapsed;
+    uint64 t_nanos = core->time_sim_elapsed_ns;
+    float64 t_delta = core->time_delta_seconds;
+    
+    return nullptr;
+}
+
 void* on_before_frame(void* args)
 {
+#if DISABLED
+    return nullptr;
+#endif
     
     auto* ctx = (mtt::DL_Ctx*)args;
     MTT_Core* core = ctx->core;
@@ -428,7 +455,10 @@ void* on_before_frame(void* args)
 
 void* on_frame(void* args)
 {
-    //return nullptr;
+#if DISABLED
+    return nullptr;
+#endif
+    
     auto* ctx = (mtt::DL_Ctx*)args;
     MTT_Core* core = ctx->core;
     
@@ -517,48 +547,48 @@ void* on_frame(void* args)
 //
 //
 //
-//     float32 off = m::sin01(t_seconds) * vp.height;
-//     float32 off2 = m::sin01(t_seconds * 8.0f) * vp.height;
-//     std::vector<sd::Boolean_Contour_Element> els = {
-//     {
-//     .is_closed = true,
-//     .clip_operation_type = sd::CLIP_OPERATION_TYPE_NONE,
-//     .clip_polygon_type = sd::CLIP_POLYGON_TYPE_SUBJECT,
-//     .paths = {
-//     {
-//     SD_vec2(vp.width + off2, vp.height) * 0.25f,
-//     SD_vec2(vp.width + off2, vp.height) * SD_vec2(0.25f, 0.75f),
-//     SD_vec2(vp.width + off2, vp.height) * SD_vec2(0.75f, 0.75f),
-//     SD_vec2(vp.width + off2, vp.height) * SD_vec2(0.75f, 0.25f)
-//     }
-//     }
-//     },
-//     {
-//     .is_closed = true,
-//     .clip_operation_type = sd::CLIP_OPERATION_TYPE_DIFFERENCE,
-//     .clip_polygon_type = sd::CLIP_POLYGON_TYPE_CLIP,
-//     .paths = {
-//     {
-//     SD_vec2(0.0f, off2) + SD_vec2(0.5f*vp.width, 400.0f),
-//     SD_vec2(0.0f, off2) + SD_vec2(0.5f*vp.width, 600.0f),
-//     SD_vec2(0.0f, off2) + SD_vec2(vp.width + 100.0f, 400.0f)
-//     }
-//     }
-//     },
-//     {
-//     .is_closed = true,
-//     .clip_operation_type = sd::CLIP_OPERATION_TYPE_DIFFERENCE,
-//     .clip_polygon_type = sd::CLIP_POLYGON_TYPE_CLIP,
-//     .paths = {
-//     {
-//     SD_vec2(-off, 0.0f) + SD_vec2(vp.width, 400.0f),
-//     SD_vec2(-off, 0.0f) + SD_vec2(vp.width, 600.0f),
-//     SD_vec2(-off, 0.0f) + SD_vec2(vp.width + 100.0f, 400.0f)
-//     }
-//     }
-//     }
-//     };
-//     sd::contour(renderer, els);
+     float32 off = m::sin01(t_seconds) * vp.height;
+     float32 off2 = m::sin01(t_seconds * 8.0f) * vp.height;
+     std::vector<sd::Boolean_Contour_Element> els = {
+     {
+     .is_closed = true,
+     .clip_operation_type = sd::CLIP_OPERATION_TYPE_NONE,
+     .clip_polygon_type = sd::CLIP_POLYGON_TYPE_SUBJECT,
+     .paths = {
+     {
+     SD_vec2(vp.width + off2, vp.height) * 0.25f,
+     SD_vec2(vp.width + off2, vp.height) * SD_vec2(0.25f, 0.75f),
+     SD_vec2(vp.width + off2, vp.height) * SD_vec2(0.75f, 0.75f),
+     SD_vec2(vp.width + off2, vp.height) * SD_vec2(0.75f, 0.25f)
+     }
+     }
+     },
+     {
+     .is_closed = true,
+     .clip_operation_type = sd::CLIP_OPERATION_TYPE_DIFFERENCE,
+     .clip_polygon_type = sd::CLIP_POLYGON_TYPE_CLIP,
+     .paths = {
+     {
+     SD_vec2(0.0f, off2) + SD_vec2(0.5f*vp.width, 400.0f),
+     SD_vec2(0.0f, off2) + SD_vec2(0.5f*vp.width, 600.0f),
+     SD_vec2(0.0f, off2) + SD_vec2(vp.width + 100.0f, 400.0f)
+     }
+     }
+     },
+     {
+     .is_closed = true,
+     .clip_operation_type = sd::CLIP_OPERATION_TYPE_DIFFERENCE,
+     .clip_polygon_type = sd::CLIP_POLYGON_TYPE_CLIP,
+     .paths = {
+     {
+     SD_vec2(-off, 0.0f) + SD_vec2(vp.width, 400.0f),
+     SD_vec2(-off, 0.0f) + SD_vec2(vp.width, 600.0f),
+     SD_vec2(-off, 0.0f) + SD_vec2(vp.width + 100.0f, 400.0f)
+     }
+     }
+     }
+     };
+     sd::contour(renderer, els);
     
     
     sd::end_polygon_no_new_drawable(renderer);
@@ -745,11 +775,19 @@ void* on_frame(void* args)
 
 void* on_after_frame(void* args)
 {
+#if DISABLED
+    return nullptr;
+#endif
+    
     return nullptr;
 }
 
 void* on_resize(void* args)
 {
+#if DISABLED
+    return nullptr;
+#endif
+    
     mtt::DL_Ctx* ctx = (mtt::DL_Ctx*)args;
     vec2 new_size = *(vec2*)ctx->params;
     
@@ -779,10 +817,9 @@ void* on_resize(void* args)
 
 void* on_load(void* args)
 {
-    
     mtt::DL_Ctx* ctx = (mtt::DL_Ctx*)args;
     
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)  && defined(MTT_DYNAMIC_LIBRARY_CLIENT)
     
     MTT_Dynamic_Library* dylib = (MTT_Dynamic_Library*)(&ctx->core->library);
     
@@ -791,6 +828,7 @@ void* on_load(void* args)
     Init_Data init_data[] = {
         {"on_load", on_load},
         {"renderer_init", renderer_init},
+        {"on_update_in_timestep", on_update_in_timestep},
         {"on_frame", on_frame},
         {"on_before_frame", on_before_frame},
         {"on_after_frame", on_after_frame},
@@ -820,7 +858,7 @@ void* on_load(void* args)
 }
 
 //
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
 
 #ifdef __cplusplus
 extern "C" {
@@ -852,7 +890,7 @@ namespace ext {
     }
   
 //
-#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP
+#if MTT_PLATFORM == MTT_PLATFORM_TYPE_MACOS_DESKTOP && !defined(NDEBUG)
 
 #ifdef __cplusplus
 }

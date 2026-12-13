@@ -158,8 +158,7 @@ struct Path_Info {
 };
 
 static const uint64 IMAGE_LOAD_DESCRIPTOR_FLAG_NONE           = 0;
-static const uint64 IMAGE_LOAD_DESCRIPTOR_FLAG_REMOVE_BG = 1 << 0;
-static const uint64 IMAGE_LOAD_DESCRIPTOR_FLAG_READONLY  = 1 << 1;
+static const uint64 IMAGE_LOAD_DESCRIPTOR_FLAG_READONLY  = 1 << 0;
 struct Image_Load_Descriptor {
     void* custom_data;
     std::vector<Path_Info> paths;

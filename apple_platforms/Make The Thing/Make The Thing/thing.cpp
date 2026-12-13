@@ -10332,6 +10332,11 @@ void init_meta(void)
     }
 }
 
+
+
+void Thing_frame_events_setup(mtt::World* world);
+void Thing_frame_events_clear(mtt::World* world);
+
 void World_init(World* world, const World_Descriptor& desc)
 {
     MTT_print("%s", "You're making a thing world!\n");
@@ -10347,13 +10352,11 @@ void World_init(World* world, const World_Descriptor& desc)
     mem::Buckets_Allocation_init(&world->buckets, world->allocator, mtt_core_ctx()->page_size);
     mem::Buckets_Allocation_init(&world->message_allocation, world->allocator, mtt_core_ctx()->page_size);
     mem::Buckets_Allocation_init(&world->arg_allocation, world->allocator, mtt_core_ctx()->page_size);
+
+    Thing_frame_events_setup(world);
     
-    //    struct Script_Evaluation_Context {
-    //        char placeholder;
-    //        static mem::Allocator allocator;
-    //
-    //        static Script_Evaluation_Context* make(void);
-    //    };
+    
+    
     
     for (usize i = 0; i < ALLOCATOR_TEMPORARY_COUNT; i += 1) {
         mem::Arena_init(&world->memory_temporary_[i], world->allocator, sizeof(char) * 2048, 16);
@@ -10368,6 +10371,7 @@ void World_init(World* world, const World_Descriptor& desc)
     
     Pool_Allocation_init(&world->drawable_pool, world->allocator, 4, sizeof(sd::Drawable_Info), 16);
     Pool_Allocation_init(&Script_Instance::pool, world->allocator, 1024, sizeof(Script_Instance), 16);
+    
     
     
     world->collision_system.user_data = nullptr;
@@ -10884,7 +10888,7 @@ void Thing_destroy(mtt::Thing* thing)
             }
             
             if (DT->scn_ctx.thing_selected_drawable == id) {
-                DT->scn_ctx.thing_selected_drawable = mtt::Thing_ID_INVALID;
+                dt::set_thing_selected_drawable(&DT->scn_ctx, mtt::Thing_ID_INVALID);
             }
             if (DT->scn_ctx.thing_most_recently_selected_with_touch == id) {
                 //                float64 max_timestamp = 0.0f;
@@ -14685,7 +14689,7 @@ void frame_begin(World* world, bool do_clear)
 
 void frame_end(World* world, bool do_clear)
 {
-    qt_cleanup(&world->collision_system.spatial_index);
+    Thing_frame_events_clear(world);
     for (auto id : world->things.to_unmark_for_moving) {
         auto find_it = world->things.marked_for_moving.find(id);
         if (find_it != world->things.marked_for_moving.end()) {
@@ -16031,27 +16035,89 @@ External_World* curr_external_world(mtt::World* world)
     return &world->ext_worlds[world->curr_ext_world_id];
 }
 
-External_Thing* External_Thing_map(mtt::External_World* world, mtt::Thing* thing)
+bool External_World_connection_established(External_World* ext_world)
 {
-    mtt::External_Thing* ext_thing = &(world->mappings.insert({thing->id, (External_Thing){}}).first->second);
-    ext_thing->id = thing->id;
+    return ext_world->connection_established;
+}
+
+void External_World_connection_established_update(External_World* ext_world, bool status)
+{
+    ext_world->connection_established = status;
+}
+
+
+mtt::External_Thing_ID str_to_external_thing_id(const char * str, char** endptr, char end_delimiter)
+{
+    const char* s = str;
+    do {
+        char curr = *(s);
+        
+        if (curr == '\0' || curr == end_delimiter) {
+            break;
+        }
+        
+        s += 1;
+    } while (true);
     
-    return ext_thing;
-}
-void External_World_reset(mtt::External_World* world)
-{
-    External_World_mappings(world)->clear();
-}
+    if (*s == '\0') {
+        *endptr = (char*)str;
+        return mtt::External_Thing_ID();
+    } else {
+        *endptr = (char*)s;
+        return mtt::External_Thing_ID(str, s);
+    }
 
-
-External_Mappings* External_World_mappings(mtt::External_World* ext_world)
-{
-    return &ext_world->mappings;
+    
 }
 
 bool External_Thing_flags_are_set(mtt::External_Thing* thing, mtt::EXTERNAL_THING_FLAG flags)
 {
     return (thing->flags & flags) == flags;
+}
+
+bool External_World_external_thing_try_get_from_external_ID(External_World* ext_world, mtt::External_Thing_ID external_ID, External_Thing** out)
+{
+    return map_try_get(&ext_world->external_thing_ID_to_external_thing, external_ID, out);
+}
+
+bool External_World_external_ID_try_get_from_local_ID(External_World* ext_world, mtt::Thing_ID local_ID, mtt::External_Thing_ID** out)
+{
+    return map_try_get(&ext_world->local_thing_ID_to_external_thing_ID, local_ID, out);
+}
+
+bool External_World_external_thing_try_get_from_local_ID(External_World* ext_world, mtt::Thing_ID local_ID, External_Thing** out)
+{
+    External_Thing_ID* external_id = nullptr;
+    if (External_World_external_ID_try_get_from_local_ID(ext_world, local_ID, &external_id)) {
+        return External_World_external_thing_try_get_from_external_ID(ext_world, *external_id, out);
+    }
+    
+    return false;
+}
+
+void External_World_external_thing_set_local_mapping(External_World* ext_world, mtt::Thing_ID local_thing_ID, mtt::External_Thing_ID external_thing_ID, External_Thing** out)
+{
+    map_set(&ext_world->external_thing_ID_to_external_thing, external_thing_ID, (External_Thing) { .id = local_thing_ID, .external_id = external_thing_ID, .flags = EXTERNAL_THING_FLAG_NONE }, out);
+    
+    mtt::External_Thing_ID* _;
+    map_set(&ext_world->local_thing_ID_to_external_thing_ID, local_thing_ID, external_thing_ID, &_);
+}
+
+mtt::Thing_ID External_World_external_thing_destroy(mtt::World* world, External_World* ext_world, mtt::External_Thing_ID external_thing_ID)
+{
+    External_Thing* ext_ptr = nullptr;
+    if (!External_World_external_thing_try_get_from_external_ID(ext_world, external_thing_ID, &ext_ptr)) {
+        return mtt::Thing_ID_INVALID;
+    }
+    
+    mtt::Thing_ID local_ID = ext_ptr->id;
+    
+    map_erase(&ext_world->external_thing_ID_to_external_thing, external_thing_ID);
+    map_erase(&ext_world->local_thing_ID_to_external_thing_ID, local_ID);
+    
+    mtt::Thing_destroy(world, local_ID);
+    
+    return local_ID;
 }
 
 
@@ -17183,6 +17249,79 @@ Transform& Transform::do_scale_uniform(float32 scale)
     mtt::scale_uniform(this, scale);
     return *this;
 }
+
+#if MTT_SUPPORT_EXTERNAL_INTEROP
+
+struct Thing_Frame_Events {
+    mem::Buckets_Allocation allocator_backing = {};
+    mtt::Dynamic_Array<mtt::Thing_Frame_Event> events = {};
+} thing_frame_events = {};
+
+void Thing_frame_events_setup(mtt::World* world)
+{
+    mem::Buckets_Allocation_init(&thing_frame_events.allocator_backing, world->allocator, 256);
+    mtt::Dynamic_Array<mtt::Thing_Frame_Event>& events = thing_frame_events.events;
+    
+    mtt::Array_init(&events, thing_frame_events.allocator_backing.allocator, 0, 64);
+}
+
+void Thing_frame_event(mtt::World* world, const Thing_Frame_Event& event)
+{
+    ASSERT_MSG(event.ID != Thing_ID_INVALID, "ERROR: THING_FRAME_EVENT with invalid ID\n");
+    
+    mtt::append(&thing_frame_events.events, event);
+}
+
+void Thing_frame_events_clear(mtt::World* world)
+{
+    mtt:clear(&thing_frame_events.events);
+}
+
+const mtt::Dynamic_Array<mtt::Thing_Frame_Event>& Thing_frame_events_all(void)
+{
+    return thing_frame_events.events;
+}
+
+#define THING_FRAME_EVENTS_DEBUG (0)
+void Thing_frame_events_debug_log(mtt::World* world)
+{
+#if !THING_FRAME_EVENTS_DEBUG
+    return;
+#else
+#ifndef NDEBUG
+    constexpr static cstring FRAME_EVENT_TYPE_TO_STRING[] = {
+        "THING_FRAME_EVENT_MAKE",
+        "THING_FRAME_EVENT_EDIT_REPRESENTATION",
+        "THING_FRAME_EVENT_DESTROY"
+    };
+    
+    mtt::Dynamic_Array<mtt::Thing_Frame_Event>& frame_events = thing_frame_events.events;
+    if (frame_events.size() > 0) {
+        MTT_log_debug("t=[%f] Thing Frame Events\n {", world->time_seconds);
+        
+        for (usize i = 0; i < frame_events.size(); i += 1) {
+            auto* event = &frame_events[i];
+            
+            MTT_log_debug("    {\ntype=[%s],\nID=[%llu]\n}", FRAME_EVENT_TYPE_TO_STRING[event->type], event->ID);
+        }
+        MTT_log_debug("%s\n", "}");
+    }
+#endif
+#endif
+}
+
+#else
+
+void Thing_frame_events_setup(mtt::World*) {}
+void Thing_frame_event(mtt::World*, const Thing_Frame_Event&) {}
+void Thing_frame_events_clear(mtt::World*) {}
+
+const mtt::Dynamic_Array<mtt::Thing_Frame_Event>& Thing_frame_events_all(void);
+
+void Thing_frame_events_debug_log(mtt::World*) {}
+
+#endif
+
 
 
 }

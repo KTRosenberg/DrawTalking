@@ -613,8 +613,8 @@ struct Common_State {
 };
 
 struct Match_Text_W_Label {
-    mtt::String label = "";
     mtt::String text = "";
+    mtt::String label = "";
 };
 bool find_match(auto& prop_list, const auto& to_match, auto& out)
 {
@@ -2335,7 +2335,9 @@ void load_standard_actions(dt::DrawTalk* dt)
                 mtt::Script_Lookup_set_key(script->lookup(), mtt::ARG_source,     mtt::DEFAULT_LOOKUP_SCOPE);
                 mtt::Script_Lookup_set_key(script->lookup(), mtt::ARG_object,     mtt::DEFAULT_LOOKUP_SCOPE);
                 mtt::Script_Lookup_set_key(script->lookup(), mtt::ARG_target,     mtt::DEFAULT_LOOKUP_SCOPE);
-                mtt::Script_Lookup_set_key(script->lookup(), mtt::ARG_directional, mtt::DEFAULT_LOOKUP_SCOPE);
+                mtt::Script_Lookup_set_var_with_key(script->lookup(), mtt::ARG_directional,  mtt::DEFAULT_LOOKUP_SCOPE, {
+                    Script_Property_make(mtt::Any::from_String(mtt::ARG_dir_none.c_str()))
+                });
                 
                 
                 script->on_start = [](mtt::World* world, Script_Instance* script, void* args) -> Logic_Procedure_Return_Status {

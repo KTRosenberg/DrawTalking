@@ -9,7 +9,7 @@
 #include "misc_platform.hpp"
 
 
-void subscribe_message(const mtt::String& message_name, void (*handler)(void*, void*), void* ctx)
+void subscribe_message(int channel, const mtt::String& message_name, void (*handler)(void*, void*), void* ctx)
 {
-    subscribe_message_platform(message_name, handler, ctx);
+    subscribe_message_platform(channel, message_name, handler, ctx);
 }

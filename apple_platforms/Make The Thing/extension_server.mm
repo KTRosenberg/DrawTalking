@@ -104,7 +104,7 @@
         }
     });
     
-    NSString *welcomeMsg = @"{ \"type\": \"init\", \"value\":\"Make-The-Thing\" }\r\n";
+    NSString *welcomeMsg = @"{ \"type\": \"init\", \"value\":\"Make-The-Thing\" }\r\n" EXTENSION_SERVER_MESSAGE_END_DELIMITER;
     NSData *welcomeData = [welcomeMsg dataUsingEncoding:NSUTF8StringEncoding];
     
     [newSocket writeData:welcomeData withTimeout:-1 tag:WELCOME_MSG];
@@ -147,7 +147,7 @@
     
     @autoreleasepool {
         //// Echo message back to client
-        NSData* data_send = [@"{ \"type\": \"MTT_PING\"}\r\n" dataUsingEncoding:NSUTF8StringEncoding];
+        NSData* data_send = [@"{ \"type\": \"MTT_PING\"}\r\n" EXTENSION_SERVER_MESSAGE_END_DELIMITER dataUsingEncoding:NSUTF8StringEncoding];
         [sock writeData:data_send withTimeout:-1 tag:ECHO_MSG];
     }
 }
@@ -163,7 +163,7 @@
 {
 //    if (elapsed <= READ_TIMEOUT)
 //    {
-//        NSString *warningMsg = @"Are you still there?\r\n";
+//        NSString *warningMsg = @"Are you still there?\r\n" EXTENSION_SERVER_MESSAGE_END_DELIMITER;
 //        NSData *warningData = [warningMsg dataUsingEncoding:NSUTF8StringEncoding];
 //
 //        [sock writeData:warningData withTimeout:-1 tag:WARNING_MSG];
@@ -197,6 +197,7 @@
 
 - (void)write:(NSData*)data withTag:(long)tag {
     //NSLog(@"writing!!!!!!!!!!!\n");
+
     @synchronized(connectedSockets)
     {
         for (GCDAsyncSocket* connectedSocket in connectedSockets) {
@@ -237,7 +238,10 @@ void Extension_Server_write_platform(Extension_Server_Frontend* serv, cstring ms
 {
     Extension_Server* server = (__bridge Extension_Server*)serv->backend;
     @autoreleasepool {
-        NSData *data = [NSData dataWithBytes:msg length:length];
+        auto data = [NSMutableData dataWithBytes:msg length:length];
+        static constexpr const uint8 END_DELIMITER = EXTENSION_SERVER_MESSAGE_END_DELIMITER_AS_BYTE;
+        [data appendBytes:&END_DELIMITER length:1];
+        
         [server write:data withTag:DATA_SEND_MSG];
         data = nil;
     }

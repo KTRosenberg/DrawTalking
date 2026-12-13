@@ -28,8 +28,8 @@ void Collision_System_init(Collision_System* sys, usize layer_count, mem::Alloca
     sys->collision_handler_AABB_default = mtt::collision_handler_AABB_default;
     
     sys->world = world;
+
     
-    qt_create(&sys->spatial_index, INT_MAX / 2, INT_MAX / 2, 16, 8);
 }
 usize Collision_System_layer_make(Collision_System* sys, usize dimensions)
 {

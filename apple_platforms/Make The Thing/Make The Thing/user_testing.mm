@@ -142,11 +142,12 @@ bool MTT_user_test_log_init(const mtt::String&)
     return true;
 }
 
-void MTT_user_test_log(mtt::String&)
+void MTT_user_test_log_enqueue(const MTT_USER_TEST_LOG_LABEL, const mtt::String&)
 {
     
 }
-void MTT_user_test_log(cstring msg, usize len)
+
+void MTT_user_test_log_enqueue(const MTT_USER_TEST_LOG_LABEL, cstring, usize)
 {
     
 }
@@ -160,6 +161,7 @@ void MTT_user_test_log_flush(void)
 {
     
 }
+
 void MTT_user_test_log_deinit(void)
 {
     

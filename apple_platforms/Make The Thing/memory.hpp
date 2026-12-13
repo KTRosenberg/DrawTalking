@@ -368,8 +368,8 @@ void Fixed_Buckets_Allocator_clear(Fixed_Buckets* buckets);
 struct Buckets_Allocation {
     mem::Fixed_Buckets buckets;
     mem::Allocator     allocator;
-    
 };
+
 void Buckets_Allocation_init(Buckets_Allocation* buckets_allocation, mem::Allocator backing, usize initial_counts);
 void Buckets_Allocation_deinit(Buckets_Allocation* buckets_allocation);
 

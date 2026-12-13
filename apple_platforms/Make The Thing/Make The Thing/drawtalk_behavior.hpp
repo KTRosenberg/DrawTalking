@@ -152,7 +152,7 @@ static const mtt::Map<mtt::String, BLOCK_TYPE> name_to_block_type = {
 MTT_Tree_Node* mk_searchable(MTT_Tree_Node* node);
 
 typedef void Derived;
-struct alignas(16) Behavior_Block {
+struct alignas(16) Behavior_Block { // unused
     
     mtt::String    label;
     usize          sequence_id;

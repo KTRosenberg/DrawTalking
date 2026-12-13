@@ -113,8 +113,8 @@ typedef void(*Buffer_Memory_Deallocator_Proc)(void* _Nonnull, usize);
 - (float) titleBarHeight:(NSRect)frame;
 #else
 
-- (ARSession*) ARSession_get;
-- (void) ARSession_set:(ARSession*) session;
+- (ARSession* _Nullable) ARSession_get;
+- (void) ARSession_set:(ARSession* _Nullable) session;
 
 #endif
 

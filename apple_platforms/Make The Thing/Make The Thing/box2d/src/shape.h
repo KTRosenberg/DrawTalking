@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "array.h"
+#include "container.h"
 
 #include "box2d/types.h"
 
@@ -18,21 +18,15 @@ typedef struct b2Shape
 	int nextShapeId;
 	int sensorIndex;
 	b2ShapeType type;
+	b2SurfaceMaterial material;
 	float density;
-	float friction;
-	float restitution;
-	float rollingResistance;
-	float tangentSpeed;
-	int userMaterialId;
-
+	float aabbMargin;
 	b2AABB aabb;
-	b2AABB fatAABB;
 	b2Vec2 localCentroid;
 	int proxyKey;
 
 	b2Filter filter;
 	void* userData;
-	uint32_t customColor;
 
 	union
 	{
@@ -46,9 +40,9 @@ typedef struct b2Shape
 	uint16_t generation;
 	bool enableSensorEvents;
 	bool enableContactEvents;
+	bool enableCustomFiltering;
 	bool enableHitEvents;
 	bool enablePreSolveEvents;
-	bool enlargedAABB;
 } b2Shape;
 
 typedef struct b2ChainShape
@@ -56,11 +50,9 @@ typedef struct b2ChainShape
 	int id;
 	int bodyId;
 	int nextChainId;
-	int count;
-	int materialCount;
-	int* shapeIndices;
-	b2SurfaceMaterial* materials;
+	int segmentCount;
 	uint16_t generation;
+	int* shapeIndices;
 } b2ChainShape;
 
 typedef struct b2ShapeExtent
@@ -78,17 +70,21 @@ typedef struct b2ShapeExtent
 // When a sensor is destroyed.
 typedef struct
 {
-	b2IntArray overlaps;
+	b2Array( int ) overlaps;
 } b2SensorOverlaps;
 
-void b2CreateShapeProxy( b2Shape* shape, b2BroadPhase* bp, b2BodyType type, b2Transform transform, bool forcePairCreation );
+void b2CreateShapeProxy( b2World* world, b2Shape* shape, b2BodyType type, b2WorldTransform transform, bool forcePairCreation );
 void b2DestroyShapeProxy( b2Shape* shape, b2BroadPhase* bp );
 
 void b2FreeChainData( b2ChainShape* chain );
 
 b2MassData b2ComputeShapeMass( const b2Shape* shape );
 b2ShapeExtent b2ComputeShapeExtent( const b2Shape* shape, b2Vec2 localCenter );
-b2AABB b2ComputeShapeAABB( const b2Shape* shape, b2Transform transform );
+b2AABB b2ComputeShapeAABB( const b2Shape* shape, b2WorldTransform transform );
+
+// Conservative world AABB for a shape, inflated by extra margin. In large world mode this is
+// computed in double and rounded outward so the inflation is not lost far from the origin.
+b2AABB b2ComputeFatShapeAABB( const b2Shape* shape, b2WorldTransform transform, float extra );
 b2Vec2 b2GetShapeCentroid( const b2Shape* shape );
 float b2GetShapePerimeter( const b2Shape* shape );
 float b2GetShapeProjectedPerimeter( const b2Shape* shape, b2Vec2 line );
@@ -119,20 +115,10 @@ static inline float b2GetShapeRadius( const b2Shape* shape )
 	}
 }
 
-static inline bool b2ShouldShapesCollide( b2Filter filterA, b2Filter filterB )
-{
-	if ( filterA.groupIndex == filterB.groupIndex && filterA.groupIndex != 0 )
-	{
-		return filterA.groupIndex > 0;
-	}
-
-	return ( filterA.maskBits & filterB.categoryBits ) != 0 && ( filterA.categoryBits & filterB.maskBits ) != 0;
-}
-
 static inline bool b2ShouldQueryCollide( b2Filter shapeFilter, b2QueryFilter queryFilter )
 {
 	return ( shapeFilter.categoryBits & queryFilter.maskBits ) != 0 && ( shapeFilter.maskBits & queryFilter.categoryBits ) != 0;
 }
 
-B2_ARRAY_INLINE( b2ChainShape, b2ChainShape )
-B2_ARRAY_INLINE( b2Shape, b2Shape )
+b2DeclareArray( b2Shape );
+b2DeclareArray( b2ChainShape );

@@ -2059,6 +2059,7 @@ void triangulate(Renderer* renderer, sd::Point2D_List* solution)
     }
 }
 
+[[deprecated]]
 void contour(Renderer* renderer, std::vector<Boolean_Contour_Element> const & contour)
 {
     Clipper2Lib::PathsD solution;
@@ -3188,7 +3189,6 @@ bool Render_Layer_reserve_render_data_space(sd::Renderer* renderer, usize reques
 
 Renderer Renderer_make(void)
 {
-    MTT_print("%s\n", "stratadraw IOS");
     sd::Renderer r;
     
     
@@ -3209,8 +3209,8 @@ void Renderer_deinit(Renderer* renderer)
     free(renderer->render_layers);
     
     mem::Arena_deinit(&renderer->cmd_mem);
+
     
-    MTT_print("%s\n", "Statodraw IOS freed resources");
 }
 
 inline Command* Command_make(Renderer* renderer)
@@ -3561,7 +3561,7 @@ void fragment_buffer_set(sd::Renderer* r, Buffer* buffer, uint64 slot, usize byt
 }
 void fragment_buffer_set(sd::Renderer* r, Buffer* buffer, uint64 slot)
 {
-    fragment_buffer_set(r, buffer, slot);
+    fragment_buffer_set(r, buffer, slot, 0);
 }
 
 void compute_buffer_set(sd::Renderer* r, Buffer* buffer, uint64 slot, usize byte_offset)

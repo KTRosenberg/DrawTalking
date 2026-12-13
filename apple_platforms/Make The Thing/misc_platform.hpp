@@ -11,7 +11,7 @@
 
 #include "misc.hpp"
 
-void subscribe_message_platform(const mtt::String& message_name, void (*handler)(void*, void*), void* ctx);
+void subscribe_message_platform(int channel, const mtt::String& message_name, void (*handler)(void*, void*), void* ctx);
 
 
 #endif /* misc_platform_h */

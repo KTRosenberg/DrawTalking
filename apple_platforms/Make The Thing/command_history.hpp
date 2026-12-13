@@ -23,10 +23,11 @@ void handler_no_op(Command_Record*, void*);
 typedef void(*Command_Handler)(Command_Record*, void*);
 
 struct Command_Record {
-    Command_Handler handler = handler_no_op;
+    Command_Handler handler_past = handler_no_op;
+    Command_Handler handler_future = handler_no_op;
     void* custom_data = nullptr;
 };
-void Command_Record_init(Command_Record* record, Command_Handler handler, void* custom_data);
+void Command_Record_init(Command_Record* record, Command_Handler handler_past, Command_Handler handler_future, void* custom_data);
 
 // adapted from conversation with BYP on HMN discord
 struct Command_History {
@@ -47,8 +48,6 @@ void init(Command_History* self,
 void deinit(Command_History* self);
 
 void push(Command_History* self, Entry_Type& new_record);
-
-void apply_record(Entry_Type& entry);
 
 bool undo(Command_History* self);
 

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2023 Erin Catto
+// SPDX-FileCopyrightText: 2026 Erin Catto
 // SPDX-License-Identifier: MIT
 
 #if defined( _MSC_VER ) && !defined( _CRT_SECURE_NO_WARNINGS )
@@ -7,24 +7,29 @@
 
 #include "physics_world.h"
 
+#include "aabb.h"
 #include "arena_allocator.h"
-#include "array.h"
 #include "bitset.h"
 #include "body.h"
 #include "broad_phase.h"
-#include "constants.h"
 #include "constraint_graph.h"
 #include "contact.h"
 #include "core.h"
-#include "ctz.h"
+#include "dynamic_tree.h"
 #include "island.h"
 #include "joint.h"
+#include "platform.h"
+#include "recording.h"
+#include "scheduler.h"
 #include "sensor.h"
 #include "shape.h"
+#include "simd.h"
 #include "solver.h"
 #include "solver_set.h"
+#include "task.h"
 
 #include "box2d/box2d.h"
+#include "box2d/constants.h"
 
 #include <float.h>
 #include <stdio.h>
@@ -32,15 +37,23 @@
 
 _Static_assert( B2_MAX_WORLDS > 0, "must be 1 or more" );
 _Static_assert( B2_MAX_WORLDS < UINT16_MAX, "B2_MAX_WORLDS limit exceeded" );
-b2World b2_worlds[B2_MAX_WORLDS];
+static b2World b2_worlds[B2_MAX_WORLDS];
 
-B2_ARRAY_SOURCE( b2BodyMoveEvent, b2BodyMoveEvent )
-B2_ARRAY_SOURCE( b2ContactBeginTouchEvent, b2ContactBeginTouchEvent )
-B2_ARRAY_SOURCE( b2ContactEndTouchEvent, b2ContactEndTouchEvent )
-B2_ARRAY_SOURCE( b2ContactHitEvent, b2ContactHitEvent )
-B2_ARRAY_SOURCE( b2SensorBeginTouchEvent, b2SensorBeginTouchEvent )
-B2_ARRAY_SOURCE( b2SensorEndTouchEvent, b2SensorEndTouchEvent )
-B2_ARRAY_SOURCE( b2TaskContext, b2TaskContext )
+static b2World* b2GetUnlockedWorldFromId( b2WorldId id )
+{
+	B2_ASSERT( 1 <= id.index1 && id.index1 <= B2_MAX_WORLDS );
+	b2World* world = b2_worlds + ( id.index1 - 1 );
+	B2_ASSERT( id.index1 == world->worldId + 1 );
+	B2_ASSERT( id.generation == world->generation );
+
+	// A world accessed from an id should not be locked
+	if ( world->locked )
+	{
+		B2_ASSERT( false );
+		return NULL;
+	}
+	return world;
+}
 
 b2World* b2GetWorldFromId( b2WorldId id )
 {
@@ -73,10 +86,10 @@ b2World* b2GetWorldLocked( int index )
 	return world;
 }
 
-static void* b2DefaultAddTaskFcn( b2TaskCallback* task, int count, int minRange, void* taskContext, void* userContext )
+static void* b2DefaultAddTaskFcn( b2TaskCallbackFcn* task, void* taskContext, void* userContext )
 {
-	B2_UNUSED( minRange, userContext );
-	task( 0, count, 0, taskContext );
+	B2_UNUSED( userContext );
+	task( taskContext );
 	return NULL;
 }
 
@@ -85,22 +98,67 @@ static void b2DefaultFinishTaskFcn( void* userTask, void* userContext )
 	B2_UNUSED( userTask, userContext );
 }
 
-static float b2DefaultFrictionCallback( float frictionA, int materialA, float frictionB, int materialB )
+static void b2CreateWorkerContexts( b2World* world )
 {
-	B2_UNUSED( materialA, materialB );
-	return sqrtf( frictionA * frictionB );
+	b2Array_Create( world->taskContexts );
+	b2Array_ResizeAndSetZero( world->taskContexts, world->workerCount );
+
+	b2Array_Create( world->sensorTaskContexts );
+	b2Array_ResizeAndSetZero( world->sensorTaskContexts, world->workerCount );
+
+	for ( int i = 0; i < world->workerCount; ++i )
+	{
+		b2Array_CreateN( world->taskContexts.data[i].sensorHits, 8 );
+		b2Array_Create( world->taskContexts.data[i].pairKeys );
+		world->taskContexts.data[i].contactStateBitSet = b2CreateBitSet( 1024 );
+		world->taskContexts.data[i].hitEventBitSet = b2CreateBitSet( 1024 );
+		world->taskContexts.data[i].hasHitEvents = false;
+		world->taskContexts.data[i].jointStateBitSet = b2CreateBitSet( 1024 );
+		world->taskContexts.data[i].enlargedSimBitSet = b2CreateBitSet( 256 );
+		world->taskContexts.data[i].awakeIslandBitSet = b2CreateBitSet( 256 );
+		world->taskContexts.data[i].splitIslandId = B2_NULL_INDEX;
+
+		world->sensorTaskContexts.data[i].eventBits = b2CreateBitSet( 128 );
+	}
 }
 
-static float b2DefaultRestitutionCallback( float restitutionA, int materialA, float restitutionB, int materialB )
+static void b2DestroyWorkerContexts( b2World* world )
 {
-	B2_UNUSED( materialA, materialB );
-	return b2MaxFloat( restitutionA, restitutionB );
+	for ( int i = 0; i < world->workerCount; ++i )
+	{
+		b2Array_Destroy( world->taskContexts.data[i].sensorHits );
+		b2Array_Destroy( world->taskContexts.data[i].pairKeys );
+		b2DestroyBitSet( &world->taskContexts.data[i].contactStateBitSet );
+		b2DestroyBitSet( &world->taskContexts.data[i].hitEventBitSet );
+		b2DestroyBitSet( &world->taskContexts.data[i].jointStateBitSet );
+		b2DestroyBitSet( &world->taskContexts.data[i].enlargedSimBitSet );
+		b2DestroyBitSet( &world->taskContexts.data[i].awakeIslandBitSet );
+
+		b2DestroyBitSet( &world->sensorTaskContexts.data[i].eventBits );
+	}
+
+	b2Array_Destroy( world->taskContexts );
+	b2Array_Destroy( world->sensorTaskContexts );
 }
 
 b2WorldId b2CreateWorld( const b2WorldDef* def )
 {
 	_Static_assert( B2_MAX_WORLDS < UINT16_MAX, "B2_MAX_WORLDS limit exceeded" );
 	B2_CHECK_DEF( def );
+	B2_CHECK_INPUT_RETURN( b2IsValidVec2( def->gravity ), (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->restitutionThreshold ), (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( def->restitutionIterations >= 0, (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->hitEventThreshold ), (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->contactHertz ), (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->contactDampingRatio ), (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->contactSpeed ), (b2WorldId){ 0 } );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->maximumLinearSpeed ) && def->maximumLinearSpeed > 0.0f,
+						   (b2WorldId){ 0 } );
+
+	if ( b2IsDenormalFlushEnabled() )
+	{
+		b2Log( "Denormal flushing is enabled, determinism not supported" );
+	}
 
 	int worldId = B2_NULL_INDEX;
 	for ( int i = 0; i < B2_MAX_WORLDS; ++i )
@@ -117,8 +175,6 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 		return (b2WorldId){ 0 };
 	}
 
-	b2InitializeContactRegisters();
-
 	b2World* world = b2_worlds + worldId;
 	uint16_t generation = world->generation;
 
@@ -128,14 +184,16 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 	world->generation = generation;
 	world->inUse = true;
 
-	world->arena = b2CreateArenaAllocator( 2048 );
-	b2CreateBroadPhase( &world->broadPhase );
-	b2CreateGraph( &world->constraintGraph, 16 );
+	world->stack = b2CreateStack( b2MaxInt( 2048, def->capacity.arenaByteCount ) );
+	b2CreateBroadPhase( &world->broadPhase, &def->capacity );
+	b2CreateGraph( &world->constraintGraph, &def->capacity );
 
 	// pools
 	world->bodyIdPool = b2CreateIdPool();
-	world->bodies = b2BodyArray_Create( 16 );
-	world->solverSets = b2SolverSetArray_Create( 8 );
+
+	int bodyCapacity = b2MaxInt( 16, def->capacity.staticBodyCount + def->capacity.dynamicBodyCount );
+	b2Array_CreateN( world->bodies, bodyCapacity );
+	b2Array_CreateN( world->solverSets, 8 );
 
 	// add empty static, active, and disabled body sets
 	world->solverSetIdPool = b2CreateIdPool();
@@ -143,73 +201,74 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 
 	// static set
 	set.setIndex = b2AllocId( &world->solverSetIdPool );
-	b2SolverSetArray_Push( &world->solverSets, set );
+	b2Array_Push( world->solverSets, set );
+	b2Array_Reserve( world->solverSets.data[b2_staticSet].bodySims, b2MaxInt( 16, def->capacity.staticBodyCount ) );
 	B2_ASSERT( world->solverSets.data[b2_staticSet].setIndex == b2_staticSet );
 
 	// disabled set
 	set.setIndex = b2AllocId( &world->solverSetIdPool );
-	b2SolverSetArray_Push( &world->solverSets, set );
+	b2Array_Push( world->solverSets, set );
 	B2_ASSERT( world->solverSets.data[b2_disabledSet].setIndex == b2_disabledSet );
 
 	// awake set
 	set.setIndex = b2AllocId( &world->solverSetIdPool );
-	b2SolverSetArray_Push( &world->solverSets, set );
+	b2Array_Push( world->solverSets, set );
+	b2Array_Reserve( world->solverSets.data[b2_awakeSet].bodySims, b2MaxInt( 16, def->capacity.dynamicBodyCount ) );
+	b2Array_Reserve( world->solverSets.data[b2_awakeSet].bodyStates, b2MaxInt( 16, def->capacity.dynamicBodyCount ) );
+	b2Array_Reserve( world->solverSets.data[b2_awakeSet].contactSims, b2MaxInt( 16, def->capacity.contactCount ) );
 	B2_ASSERT( world->solverSets.data[b2_awakeSet].setIndex == b2_awakeSet );
 
 	world->shapeIdPool = b2CreateIdPool();
-	world->shapes = b2ShapeArray_Create( 16 );
+
+	int shapeCapacity = b2MaxInt( 16, def->capacity.staticShapeCount + def->capacity.dynamicShapeCount );
+	b2Array_CreateN( world->shapes, shapeCapacity );
+	b2Array_CreateN( world->fatAABBs, shapeCapacity );
 
 	world->chainIdPool = b2CreateIdPool();
-	world->chainShapes = b2ChainShapeArray_Create( 4 );
+	b2Array_CreateN( world->chainShapes, 4 );
 
 	world->contactIdPool = b2CreateIdPool();
-	world->contacts = b2ContactArray_Create( 16 );
+	b2Array_CreateN( world->contacts, b2MaxInt( 16, def->capacity.contactCount ) );
 
 	world->jointIdPool = b2CreateIdPool();
-	world->joints = b2JointArray_Create( 16 );
+	b2Array_CreateN( world->joints, 16 );
 
 	world->islandIdPool = b2CreateIdPool();
-	world->islands = b2IslandArray_Create( 8 );
+	b2Array_CreateN( world->islands, b2MaxInt( 16, def->capacity.dynamicBodyCount ) );
 
-	world->sensors = b2SensorArray_Create( 4 );
+	b2Array_CreateN( world->sensors, 4 );
 
-	world->bodyMoveEvents = b2BodyMoveEventArray_Create( 4 );
-	world->sensorBeginEvents = b2SensorBeginTouchEventArray_Create( 4 );
-	world->sensorEndEvents[0] = b2SensorEndTouchEventArray_Create( 4 );
-	world->sensorEndEvents[1] = b2SensorEndTouchEventArray_Create( 4 );
-	world->contactBeginEvents = b2ContactBeginTouchEventArray_Create( 4 );
-	world->contactEndEvents[0] = b2ContactEndTouchEventArray_Create( 4 );
-	world->contactEndEvents[1] = b2ContactEndTouchEventArray_Create( 4 );
-	world->contactHitEvents = b2ContactHitEventArray_Create( 4 );
-	world->jointEvents = b2JointEventArray_Create( 4 );
+	b2Array_CreateN( world->bodyMoveEvents, 4 );
+	b2Array_CreateN( world->sensorBeginEvents, 4 );
+	b2Array_CreateN( world->sensorEndEvents[0], 4 );
+	b2Array_CreateN( world->sensorEndEvents[1], 4 );
+	b2Array_CreateN( world->contactBeginEvents, 4 );
+	b2Array_CreateN( world->contactEndEvents[0], 4 );
+	b2Array_CreateN( world->contactEndEvents[1], 4 );
+	b2Array_CreateN( world->contactHitEvents, 4 );
+	b2Array_CreateN( world->jointEvents, 4 );
 	world->endEventArrayIndex = 0;
 
 	world->stepIndex = 0;
 	world->splitIslandId = B2_NULL_INDEX;
-	world->activeTaskCount = 0;
-	world->taskCount = 0;
 	world->gravity = def->gravity;
-	world->hitEventThreshold = def->hitEventThreshold;
-	world->restitutionThreshold = def->restitutionThreshold;
+	world->hitEventThreshold = b2ClampFloat( def->hitEventThreshold, 0.0f, FLT_MAX );
+	world->restitutionThreshold = b2ClampFloat( def->restitutionThreshold, 0.0f, FLT_MAX );
+	// Clamp this to avoid overflowing the solver sync flags.
+	world->restitutionIterations = b2ClampInt( def->restitutionIterations, 0, B2_MAX_RESTITUTION_ITERATIONS );
+	world->enableRestitutionPropagation = def->enableRestitutionPropagation;
 	world->maxLinearSpeed = def->maximumLinearSpeed;
-	world->contactSpeed = def->contactSpeed;
-	world->contactHertz = def->contactHertz;
-	world->contactDampingRatio = def->contactDampingRatio;
+	world->contactSpeed = b2ClampFloat( def->contactSpeed, 0.0f, FLT_MAX );
+	world->contactHertz = b2ClampFloat( def->contactHertz, 0.0f, FLT_MAX );
+	world->contactDampingRatio = b2ClampFloat( def->contactDampingRatio, 0.0f, FLT_MAX );
+	world->contactRecycleDistance = B2_CONTACT_RECYCLE_DISTANCE;
 
-	if ( def->frictionCallback == NULL )
-	{
-		world->frictionCallback = b2DefaultFrictionCallback;
-	}
-	else
+	if ( def->frictionCallback != NULL )
 	{
 		world->frictionCallback = def->frictionCallback;
 	}
 
-	if ( def->restitutionCallback == NULL )
-	{
-		world->restitutionCallback = b2DefaultRestitutionCallback;
-	}
-	else
+	if ( def->restitutionCallback != NULL )
 	{
 		world->restitutionCallback = def->restitutionCallback;
 	}
@@ -218,40 +277,46 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 	world->locked = false;
 	world->enableWarmStarting = true;
 	world->enableContinuous = def->enableContinuous;
-	world->enableSpeculative = true;
-	world->userTreeTask = NULL;
+	world->simdWidth = b2GetSIMDWidth();
 	world->userData = def->userData;
 
-	if ( def->workerCount > 0 && def->enqueueTask != NULL && def->finishTask != NULL )
+	if ( def->workerCount > 0 && def->enqueueTask != NULL )
 	{
+		// External task system
 		world->workerCount = b2MinInt( def->workerCount, B2_MAX_WORKERS );
 		world->enqueueTaskFcn = def->enqueueTask;
 		world->finishTaskFcn = def->finishTask;
 		world->userTaskContext = def->userTaskContext;
+		world->scheduler = NULL;
+	}
+	else if ( def->workerCount > 1 )
+	{
+		// Built-in scheduler, created on the first b2World_Step
+		world->workerCount = b2MinInt( def->workerCount, B2_MAX_WORKERS );
+		world->useScheduler = true;
+		world->scheduler = NULL;
+		world->enqueueTaskFcn = b2SchedulerEnqueueTask;
+		world->finishTaskFcn = b2SchedulerFinishTask;
+		world->userTaskContext = NULL;
 	}
 	else
 	{
+		// Serial fallback
 		world->workerCount = 1;
 		world->enqueueTaskFcn = b2DefaultAddTaskFcn;
 		world->finishTaskFcn = b2DefaultFinishTaskFcn;
 		world->userTaskContext = NULL;
+		world->scheduler = NULL;
 	}
 
-	world->taskContexts = b2TaskContextArray_Create( world->workerCount );
-	b2TaskContextArray_Resize( &world->taskContexts, world->workerCount );
+	b2CreateWorkerContexts( world );
 
-	world->sensorTaskContexts = b2SensorTaskContextArray_Create( world->workerCount );
-	b2SensorTaskContextArray_Resize( &world->sensorTaskContexts, world->workerCount );
+	world->stepContext = b2AllocZero( sizeof( b2StepContext ) );
 
-	for ( int i = 0; i < world->workerCount; ++i )
+	if ( world->finishTaskFcn == NULL )
 	{
-		world->taskContexts.data[i].sensorHits = b2SensorHitArray_Create( 8 );
-		world->taskContexts.data[i].contactStateBitSet = b2CreateBitSet( 1024 );
-		world->taskContexts.data[i].jointStateBitSet = b2CreateBitSet( 1024 );
-		world->taskContexts.data[i].enlargedSimBitSet = b2CreateBitSet( 256 );
-		world->taskContexts.data[i].awakeIslandBitSet = b2CreateBitSet( 256 );
-
-		world->sensorTaskContexts.data[i].eventBits = b2CreateBitSet( 128 );
+		world->stepContext->batchSemaphore = b2CreateSemaphore( 0 );
+		world->stepContext->treeSemaphore = b2CreateSemaphore( 0 );
 	}
 
 	world->debugBodySet = b2CreateBitSet( 256 );
@@ -259,42 +324,55 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 	world->debugContactSet = b2CreateBitSet( 256 );
 	world->debugIslandSet = b2CreateBitSet( 256 );
 
+	// Recording is started by the host with b2World_StartRecording, never from the world def
+	world->recording = NULL;
+
 	// add one to worldId so that 0 represents a null b2WorldId
-	return (b2WorldId){ (uint16_t)( worldId + 1 ), world->generation };
+	return (b2WorldId){
+		.index1 = (uint16_t)( worldId + 1 ),
+		.generation = world->generation,
+	};
 }
 
 void b2DestroyWorld( b2WorldId worldId )
 {
 	b2World* world = b2GetWorldFromId( worldId );
+	B2_CHECK_INPUT( world->locked == false );
+
+	// Detach any recording before teardown. The user owns and frees the recording buffer.
+	b2StopRecordingInternal( world );
+
+	if ( world->scheduler != NULL )
+	{
+		b2DestroyScheduler( world->scheduler );
+		world->scheduler = NULL;
+	}
+
+	if ( world->stepContext->batchSemaphore != NULL )
+	{
+		b2DestroySemaphore( world->stepContext->batchSemaphore );
+		b2DestroySemaphore( world->stepContext->treeSemaphore );
+	}
+
+	b2Free( world->stepContext, sizeof( b2StepContext ) );
+	world->stepContext = NULL;
 
 	b2DestroyBitSet( &world->debugBodySet );
 	b2DestroyBitSet( &world->debugJointSet );
 	b2DestroyBitSet( &world->debugContactSet );
 	b2DestroyBitSet( &world->debugIslandSet );
 
-	for ( int i = 0; i < world->workerCount; ++i )
-	{
-		b2SensorHitArray_Destroy( &world->taskContexts.data[i].sensorHits );
-		b2DestroyBitSet( &world->taskContexts.data[i].contactStateBitSet );
-		b2DestroyBitSet( &world->taskContexts.data[i].jointStateBitSet );
-		b2DestroyBitSet( &world->taskContexts.data[i].enlargedSimBitSet );
-		b2DestroyBitSet( &world->taskContexts.data[i].awakeIslandBitSet );
+	b2DestroyWorkerContexts( world );
 
-		b2DestroyBitSet( &world->sensorTaskContexts.data[i].eventBits );
-	}
-
-	b2TaskContextArray_Destroy( &world->taskContexts );
-	b2SensorTaskContextArray_Destroy( &world->sensorTaskContexts );
-
-	b2BodyMoveEventArray_Destroy( &world->bodyMoveEvents );
-	b2SensorBeginTouchEventArray_Destroy( &world->sensorBeginEvents );
-	b2SensorEndTouchEventArray_Destroy( world->sensorEndEvents + 0 );
-	b2SensorEndTouchEventArray_Destroy( world->sensorEndEvents + 1 );
-	b2ContactBeginTouchEventArray_Destroy( &world->contactBeginEvents );
-	b2ContactEndTouchEventArray_Destroy( world->contactEndEvents + 0 );
-	b2ContactEndTouchEventArray_Destroy( world->contactEndEvents + 1 );
-	b2ContactHitEventArray_Destroy( &world->contactHitEvents );
-	b2JointEventArray_Destroy( &world->jointEvents );
+	b2Array_Destroy( world->bodyMoveEvents );
+	b2Array_Destroy( world->sensorBeginEvents );
+	b2Array_Destroy( world->sensorEndEvents[0] );
+	b2Array_Destroy( world->sensorEndEvents[1] );
+	b2Array_Destroy( world->contactBeginEvents );
+	b2Array_Destroy( world->contactEndEvents[0] );
+	b2Array_Destroy( world->contactEndEvents[1] );
+	b2Array_Destroy( world->contactHitEvents );
+	b2Array_Destroy( world->jointEvents );
 
 	int chainCapacity = world->chainShapes.count;
 	for ( int i = 0; i < chainCapacity; ++i )
@@ -307,26 +385,33 @@ void b2DestroyWorld( b2WorldId worldId )
 		else
 		{
 			B2_ASSERT( chain->shapeIndices == NULL );
-			B2_ASSERT( chain->materials == NULL );
 		}
 	}
 
 	int sensorCount = world->sensors.count;
 	for ( int i = 0; i < sensorCount; ++i )
 	{
-		b2VisitorArray_Destroy( &world->sensors.data[i].hits );
-		b2VisitorArray_Destroy( &world->sensors.data[i].overlaps1 );
-		b2VisitorArray_Destroy( &world->sensors.data[i].overlaps2 );
+		b2Array_Destroy( world->sensors.data[i].hits );
+		b2Array_Destroy( world->sensors.data[i].overlaps1 );
+		b2Array_Destroy( world->sensors.data[i].overlaps2 );
 	}
 
-	b2SensorArray_Destroy( &world->sensors );
+	b2Array_Destroy( world->sensors );
 
-	b2BodyArray_Destroy( &world->bodies );
-	b2ShapeArray_Destroy( &world->shapes );
-	b2ChainShapeArray_Destroy( &world->chainShapes );
-	b2ContactArray_Destroy( &world->contacts );
-	b2JointArray_Destroy( &world->joints );
-	b2IslandArray_Destroy( &world->islands );
+	b2Array_Destroy( world->bodies );
+	b2Array_Destroy( world->shapes );
+	b2Array_Destroy( world->fatAABBs );
+	b2Array_Destroy( world->chainShapes );
+	b2Array_Destroy( world->contacts );
+	b2Array_Destroy( world->joints );
+
+	for ( int i = 0; i < world->islands.count; ++i )
+	{
+		b2Array_Destroy( world->islands.data[i].bodies );
+		b2Array_Destroy( world->islands.data[i].contacts );
+		b2Array_Destroy( world->islands.data[i].joints );
+	}
+	b2Array_Destroy( world->islands );
 
 	// Destroy solver sets
 	int setCapacity = world->solverSets.count;
@@ -339,7 +424,7 @@ void b2DestroyWorld( b2WorldId worldId )
 		}
 	}
 
-	b2SolverSetArray_Destroy( &world->solverSets );
+	b2Array_Destroy( world->solverSets );
 
 	b2DestroyGraph( &world->constraintGraph );
 	b2DestroyBroadPhase( &world->broadPhase );
@@ -352,7 +437,7 @@ void b2DestroyWorld( b2WorldId worldId )
 	b2DestroyIdPool( &world->islandIdPool );
 	b2DestroyIdPool( &world->solverSetIdPool );
 
-	b2DestroyArenaAllocator( &world->arena );
+	b2DestroyStack( &world->stack );
 
 	// Wipe world but preserve generation
 	uint16_t generation = world->generation;
@@ -361,31 +446,75 @@ void b2DestroyWorld( b2WorldId worldId )
 	world->generation = generation + 1;
 }
 
-static void b2CollideTask( int startIndex, int endIndex, uint32_t threadIndex, void* context )
+static inline float b2RelativeCos( b2Rot a, b2Rot b )
+{
+	return a.c * b.c + a.s * b.s;
+}
+
+static inline b2BodySim* b2ResolveContactBodySim( b2World* world, b2BodySim* awakeSims, b2BodySim* staticSims,
+												  int encodedIndex, int bodyId )
+{
+	if ( encodedIndex >= 0 )
+	{
+		return awakeSims + encodedIndex;
+	}
+
+	if ( b2IsStaticSimIndex( encodedIndex ) )
+	{
+		return staticSims - encodedIndex - 2;
+	}
+
+	return b2GetBodySim( world, b2Array_Get( world->bodies, bodyId ) );
+}
+
+static void b2CollideTask( int startIndex, int endIndex, int workerIndex, void* context )
 {
 	b2TracyCZoneNC( collide_task, "Collide", b2_colorDodgerBlue, true );
 
 	b2StepContext* stepContext = context;
 	b2World* world = stepContext->world;
-	B2_ASSERT( (int)threadIndex < world->workerCount );
-	b2TaskContext* taskContext = world->taskContexts.data + threadIndex;
-	b2ContactSim** contactSims = stepContext->contacts;
+	b2TaskContext* taskContext = world->taskContexts.data + workerIndex;
+	const b2ContactCollideSpan* spans = stepContext->collideSpans;
 	b2Shape* shapes = world->shapes.data;
-	b2Body* bodies = world->bodies.data;
+	const b2AABB* fatAABBs = world->fatAABBs.data;
+	b2SolverSet* solverSets = world->solverSets.data;
+	b2BodySim* awakeSims = solverSets[b2_awakeSet].bodySims.data;
+	b2BodySim* staticSims = solverSets[b2_staticSet].bodySims.data;
 
 	B2_ASSERT( startIndex < endIndex );
 
+	int spanIndex = 0;
+	while ( spans[spanIndex + 1].start <= startIndex )
+	{
+		spanIndex += 1;
+	}
+
+	int spanStart = spans[spanIndex].start;
+	int spanEnd = spans[spanIndex + 1].start;
+	b2ContactSim* spanBase = spans[spanIndex].contacts;
+
+	float recycleDistance = world->contactRecycleDistance;
+	float speculativeDistance = B2_SPECULATIVE_DISTANCE;
+	float recycleDistanceNonTouching = b2MinFloat( recycleDistance, speculativeDistance );
+
 	for ( int contactIndex = startIndex; contactIndex < endIndex; ++contactIndex )
 	{
-		b2ContactSim* contactSim = contactSims[contactIndex];
+		if ( contactIndex == spanEnd )
+		{
+			spanIndex += 1;
+			spanStart = spans[spanIndex].start;
+			spanEnd = spans[spanIndex + 1].start;
+			spanBase = spans[spanIndex].contacts;
+		}
+
+		b2ContactSim* contactSim = spanBase + ( contactIndex - spanStart );
 
 		int contactId = contactSim->contactId;
-
-		b2Shape* shapeA = shapes + contactSim->shapeIdA;
-		b2Shape* shapeB = shapes + contactSim->shapeIdB;
+		int shapeIdA = contactSim->shapeIdA;
+		int shapeIdB = contactSim->shapeIdB;
 
 		// Do proxies still overlap?
-		bool overlap = b2AABB_Overlaps( shapeA->fatAABB, shapeB->fatAABB );
+		bool overlap = b2OverlapV( fatAABBs + shapeIdA, fatAABBs + shapeIdB );
 		if ( overlap == false )
 		{
 			contactSim->simFlags |= b2_simDisjoint;
@@ -394,32 +523,114 @@ static void b2CollideTask( int startIndex, int endIndex, uint32_t threadIndex, v
 		}
 		else
 		{
+			b2Shape* shapeA = shapes + shapeIdA;
+			b2Shape* shapeB = shapes + shapeIdB;
+
 			bool wasTouching = ( contactSim->simFlags & b2_simTouchingFlag );
 
-			// Update contact respecting shape/body order (A,B)
-			b2Body* bodyA = bodies + shapeA->bodyId;
-			b2Body* bodyB = bodies + shapeB->bodyId;
-			b2BodySim* bodySimA = b2GetBodySim( world, bodyA );
-			b2BodySim* bodySimB = b2GetBodySim( world, bodyB );
+			// Use these encoded body sim indices to avoid cache misses.
+			int encodedA = contactSim->encodedBodySimA;
+			int encodedB = contactSim->encodedBodySimB;
 
-			// avoid cache misses in b2PrepareContactsTask
-			contactSim->bodySimIndexA = bodyA->setIndex == b2_awakeSet ? bodyA->localIndex : B2_NULL_INDEX;
+			// These only load the body id from the shape if the body is sleeping.
+			b2BodySim* bodySimA = b2ResolveContactBodySim( world, awakeSims, staticSims, encodedA, shapeA->bodyId );
+			b2BodySim* bodySimB = b2ResolveContactBodySim( world, awakeSims, staticSims, encodedB, shapeB->bodyId );
+
+			b2WorldTransform transformA = bodySimA->transform;
+			b2WorldTransform transformB = bodySimB->transform;
+
+			// These may not be skipped by relative transform check below
 			contactSim->invMassA = bodySimA->invMass;
 			contactSim->invIA = bodySimA->invInertia;
-
-			contactSim->bodySimIndexB = bodyB->setIndex == b2_awakeSet ? bodyB->localIndex : B2_NULL_INDEX;
 			contactSim->invMassB = bodySimB->invMass;
 			contactSim->invIB = bodySimB->invInertia;
 
-			b2Transform transformA = bodySimA->transform;
-			b2Transform transformB = bodySimB->transform;
+			bool hadTimeOfImpact = ( ( bodySimA->flags | bodySimB->flags ) & b2_hadTimeOfImpact ) != 0;
+			if ( hadTimeOfImpact )
+			{
+				contactSim->simFlags |= b2_simHadTimeOfImpact;
+			}
+			else
+			{
+				contactSim->simFlags &= ~b2_simHadTimeOfImpact;
+			}
+
+			// Contact recycling optimization. Please cite this code if you use this optimization.
+			// This is inspired by persistent contact manifolds used in some physics engines, such
+			// as PhysX. However, this allows larger relative motion and has fewer tuning parameters
+			// (just one).
+
+			// It is risky to recycle non-touching chain segment contact. Use a cached flag to avoid
+			// touching the shape data.
+			bool chainSegment = ( contactSim->simFlags & b2_simChainSegment ) != 0;
+
+			if ( ( hadTimeOfImpact == false || wasTouching ) && ( chainSegment == false || wasTouching ) &&
+				 recycleDistance > 0.0f && ( contactSim->simFlags & b2_simRelativeTransformValid ) &&
+				 ( contactSim->simFlags & b2_contactRecycleFlag ) )
+			{
+				b2Rot cachedQA = contactSim->cachedRotationA;
+				b2Rot cachedQB = contactSim->cachedRotationB;
+				b2Transform xfc = contactSim->cachedRelativePose;
+				b2Transform xf = b2InvMulWorldTransforms( transformA, transformB );
+
+				float cosA = b2RelativeCos( transformA.q, cachedQA );
+				float cosB = b2RelativeCos( transformB.q, cachedQB );
+				float minCos = b2MinFloat( cosA, cosB );
+
+				float maxExtentA = b2IsStaticSimIndex( encodedA ) ? 0.0f : bodySimA->maxExtent;
+				float maxExtentB = b2IsStaticSimIndex( encodedB ) ? 0.0f : bodySimB->maxExtent;
+				float maxExtent = b2MaxFloat( maxExtentA, maxExtentB );
+				float distance = b2Distance( xf.p, xfc.p );
+				b2Rot qr = b2InvMulRot( xf.q, xfc.q );
+
+				// This metric is used for fast bodies and sleeping. It comes from conservative
+				// advancement. Note that qr.s == sin(theta) ~= theta for small angles. Need a
+				// tighter tolerance for non-touching shapes so that contacts are not missed.
+				float tolerance = wasTouching ? recycleDistance : recycleDistanceNonTouching;
+
+				if ( minCos > B2_CONTACT_RECYCLE_COS_ANGLE && distance + maxExtent * b2AbsFloat( qr.s ) < tolerance )
+				{
+					b2Rot dqA = b2MulRot( transformA.q, b2InvertRot( cachedQA ) );
+					b2Rot dqB = b2MulRot( transformB.q, b2InvertRot( cachedQB ) );
+					b2Vec2 normal = contactSim->manifold.normal;
+
+					// Minimize round-off
+					b2Vec2 dc = b2SubPos( bodySimB->center, bodySimA->center );
+
+					for ( int i = 0; i < contactSim->manifold.pointCount; ++i )
+					{
+						// Keep anchors but update separation, same as sub-stepping. This eliminates
+						// jitter.
+						b2ManifoldPoint* mp = contactSim->manifold.points + i;
+						b2Vec2 rA = b2RotateVector( dqA, mp->anchorA );
+						b2Vec2 rB = b2RotateVector( dqB, mp->anchorB );
+						b2Vec2 dp = b2Add( dc, b2Sub( rB, rA ) );
+
+						mp->separation = mp->baseSeparation + b2Dot( dp, normal );
+						mp->normalVelocity = 0.0f;
+						mp->persisted = true;
+					}
+
+					taskContext->recycledContactCount += 1;
+
+					// Contact is recycled. This also skips updating other aspects of the contact
+					// such as material parameters.
+					continue;
+				}
+			}
+
+			// Caching for contact recycling.
+			contactSim->cachedRotationA = transformA.q;
+			contactSim->cachedRotationB = transformB.q;
+			contactSim->cachedRelativePose = b2InvMulWorldTransforms( transformA, transformB );
+			contactSim->simFlags |= b2_simRelativeTransformValid;
 
 			b2Vec2 centerOffsetA = b2RotateVector( transformA.q, bodySimA->localCenter );
 			b2Vec2 centerOffsetB = b2RotateVector( transformB.q, bodySimB->localCenter );
 
 			// This updates solid contacts
-			bool touching =
-				b2UpdateContact( world, contactSim, shapeA, transformA, centerOffsetA, shapeB, transformB, centerOffsetB );
+			bool touching = b2UpdateContact( world, contactSim, shapeA, transformA, centerOffsetA, shapeB, transformB,
+											 centerOffsetB );
 
 			// State changes that affect island connectivity. Also affects contact events.
 			if ( touching == true && wasTouching == false )
@@ -431,6 +642,16 @@ static void b2CollideTask( int startIndex, int endIndex, uint32_t threadIndex, v
 			{
 				contactSim->simFlags |= b2_simStoppedTouching;
 				b2SetBit( &taskContext->contactStateBitSet, contactId );
+			}
+
+			if ( touching )
+			{
+				for ( int i = 0; i < contactSim->manifold.pointCount; ++i )
+				{
+					// Cache separation
+					b2ManifoldPoint* mp = contactSim->manifold.points + i;
+					mp->baseSeparation = mp->separation;
+				}
 			}
 
 			// To make this work, the time of impact code needs to adjust the target
@@ -451,39 +672,25 @@ static void b2CollideTask( int startIndex, int endIndex, uint32_t threadIndex, v
 	b2TracyCZoneEnd( collide_task );
 }
 
-static void b2UpdateTreesTask( int startIndex, int endIndex, uint32_t threadIndex, void* context )
-{
-	B2_UNUSED( startIndex );
-	B2_UNUSED( endIndex );
-	B2_UNUSED( threadIndex );
-
-	b2TracyCZoneNC( tree_task, "Rebuild BVH", b2_colorFireBrick, true );
-
-	b2World* world = context;
-	b2BroadPhase_RebuildTrees( &world->broadPhase );
-
-	b2TracyCZoneEnd( tree_task );
-}
-
 static void b2AddNonTouchingContact( b2World* world, b2Contact* contact, b2ContactSim* contactSim )
 {
 	B2_ASSERT( contact->setIndex == b2_awakeSet );
-	b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, b2_awakeSet );
+	b2SolverSet* set = b2Array_Get( world->solverSets, b2_awakeSet );
 	contact->colorIndex = B2_NULL_INDEX;
 	contact->localIndex = set->contactSims.count;
 
-	b2ContactSim* newContactSim = b2ContactSimArray_Add( &set->contactSims );
+	b2ContactSim* newContactSim = b2Array_Emplace( set->contactSims );
 	memcpy( newContactSim, contactSim, sizeof( b2ContactSim ) );
 }
 
 static void b2RemoveNonTouchingContact( b2World* world, int setIndex, int localIndex )
 {
-	b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, setIndex );
-	int movedIndex = b2ContactSimArray_RemoveSwap( &set->contactSims, localIndex );
+	b2SolverSet* set = b2Array_Get( world->solverSets, setIndex );
+	int movedIndex = b2Array_RemoveSwap( set->contactSims, localIndex );
 	if ( movedIndex != B2_NULL_INDEX )
 	{
 		b2ContactSim* movedContactSim = set->contactSims.data + localIndex;
-		b2Contact* movedContact = b2ContactArray_Get( &world->contacts, movedContactSim->contactId );
+		b2Contact* movedContact = b2Array_Get( world->contacts, movedContactSim->contactId );
 		B2_ASSERT( movedContact->setIndex == setIndex );
 		B2_ASSERT( movedContact->localIndex == movedIndex );
 		B2_ASSERT( movedContact->colorIndex == B2_NULL_INDEX );
@@ -492,22 +699,8 @@ static void b2RemoveNonTouchingContact( b2World* world, int setIndex, int localI
 }
 
 // Narrow-phase collision
-static void b2Collide( b2StepContext* context )
+static int b2GetCollideContactCount( b2World* world )
 {
-	b2World* world = context->world;
-
-	B2_ASSERT( world->workerCount > 0 );
-
-	b2TracyCZoneNC( collide, "Narrow Phase", b2_colorDodgerBlue, true );
-
-	// Task that can be done in parallel with the narrow-phase
-	// - rebuild the collision tree for dynamic and kinematic bodies to keep their query performance good
-	// todo_erin move this to start when contacts are being created
-	world->userTreeTask = world->enqueueTaskFcn( &b2UpdateTreesTask, 1, 1, world, world->userTaskContext );
-	world->taskCount += 1;
-	world->activeTaskCount += world->userTreeTask == NULL ? 0 : 1;
-
-	// gather contacts into a single array for easier parallel-for
 	int contactCount = 0;
 	b2GraphColor* graphColors = world->constraintGraph.colors;
 	for ( int i = 0; i < B2_GRAPH_COLOR_COUNT; ++i )
@@ -515,65 +708,86 @@ static void b2Collide( b2StepContext* context )
 		contactCount += graphColors[i].contactSims.count;
 	}
 
-	int nonTouchingCount = world->solverSets.data[b2_awakeSet].contactSims.count;
-	contactCount += nonTouchingCount;
+	contactCount += world->solverSets.data[b2_awakeSet].contactSims.count;
+	return contactCount;
+}
 
+static void b2BeginCollide( b2StepContext* context )
+{
+	b2World* world = context->world;
+
+	B2_ASSERT( world->workerCount > 0 );
+
+	// gather contacts into a single array for easier parallel-for
+	int contactCount = b2GetCollideContactCount( world );
+	context->collideContactCount = contactCount;
 	if ( contactCount == 0 )
 	{
-		b2TracyCZoneEnd( collide );
 		return;
 	}
 
-	b2ContactSim** contactSims = b2AllocateArenaItem( &world->arena, contactCount * sizeof( b2ContactSim* ), "contacts" );
+	b2TracyCZoneNC( collide, "Narrow Phase Setup", b2_colorDodgerBlue, true );
 
+	b2GraphColor* graphColors = world->constraintGraph.colors;
+	int nonTouchingCount = world->solverSets.data[b2_awakeSet].contactSims.count;
+
+	b2ContactCollideSpan* collideSpans = context->collideSpans;
+	int spanCount = 0;
 	int contactIndex = 0;
 	for ( int i = 0; i < B2_GRAPH_COLOR_COUNT; ++i )
 	{
 		b2GraphColor* color = graphColors + i;
 		int count = color->contactSims.count;
-		b2ContactSim* base = color->contactSims.data;
-		for ( int j = 0; j < count; ++j )
+		if ( count > 0 )
 		{
-			contactSims[contactIndex] = base + j;
-			contactIndex += 1;
+			collideSpans[spanCount].start = contactIndex;
+			collideSpans[spanCount].contacts = color->contactSims.data;
+			spanCount += 1;
+			contactIndex += count;
 		}
 	}
 
+	if ( nonTouchingCount > 0 )
 	{
-		b2ContactSim* base = world->solverSets.data[b2_awakeSet].contactSims.data;
-		for ( int i = 0; i < nonTouchingCount; ++i )
-		{
-			contactSims[contactIndex] = base + i;
-			contactIndex += 1;
-		}
+		collideSpans[spanCount].start = contactIndex;
+		collideSpans[spanCount].contacts = world->solverSets.data[b2_awakeSet].contactSims.data;
+		spanCount += 1;
+		contactIndex += nonTouchingCount;
 	}
 
 	B2_ASSERT( contactIndex == contactCount );
+	B2_ASSERT( spanCount <= B2_GRAPH_COLOR_COUNT + 1 );
 
-	context->contacts = contactSims;
+	collideSpans[spanCount].start = contactCount;
+	collideSpans[spanCount].contacts = NULL;
 
 	// Contact bit set on ids because contact pointers are unstable as they move between touching and not touching.
 	int contactIdCapacity = b2GetIdCapacity( &world->contactIdPool );
 	for ( int i = 0; i < world->workerCount; ++i )
 	{
 		b2SetBitCountAndClear( &world->taskContexts.data[i].contactStateBitSet, contactIdCapacity );
+		world->taskContexts.data[i].recycledContactCount = 0;
 	}
 
 	// Task should take at least 40us on a 4GHz CPU (10K cycles)
 	int minRange = 64;
-	void* userCollideTask = world->enqueueTaskFcn( &b2CollideTask, contactCount, minRange, context, world->userTaskContext );
-	world->taskCount += 1;
-	if ( userCollideTask != NULL )
+	b2StageParallelFor( world, b2_taskCollide, &b2CollideTask, contactCount, minRange, context );
+
+	b2TracyCZoneEnd( collide );
+}
+
+static void b2EndCollide( b2StepContext* context )
+{
+	b2World* world = context->world;
+
+	if ( context->collideContactCount == 0 )
 	{
-		world->finishTaskFcn( userCollideTask, world->userTaskContext );
+		return;
 	}
 
-	b2FreeArenaItem( &world->arena, contactSims );
-	context->contacts = NULL;
-	contactSims = NULL;
+	b2GraphColor* graphColors = world->constraintGraph.colors;
 
 	// Serially update contact state
-	// todo_erin bring this zone together with island merge
 	b2TracyCZoneNC( contact_state, "Contact State", b2_colorLightSlateGray, true );
 
 	// Bitwise OR all contact bits
@@ -583,7 +797,7 @@ static void b2Collide( b2StepContext* context )
 		b2InPlaceUnion( bitSet, &world->taskContexts.data[i].contactStateBitSet );
 	}
 
-	b2SolverSet* awakeSet = b2SolverSetArray_Get( &world->solverSets, b2_awakeSet );
+	b2SolverSet* awakeSet = b2Array_Get( world->solverSets, b2_awakeSet );
 
 	int endEventArrayIndex = world->endEventArrayIndex;
 
@@ -599,7 +813,7 @@ static void b2Collide( b2StepContext* context )
 			uint32_t ctz = b2CTZ64( bits );
 			int contactId = (int)( 64 * k + ctz );
 
-			b2Contact* contact = b2ContactArray_Get( &world->contacts, contactId );
+			b2Contact* contact = b2Array_Get( world->contacts, contactId );
 			B2_ASSERT( contact->setIndex == b2_awakeSet );
 
 			int colorIndex = contact->colorIndex;
@@ -611,30 +825,20 @@ static void b2Collide( b2StepContext* context )
 				// contact lives in constraint graph
 				B2_ASSERT( 0 <= colorIndex && colorIndex < B2_GRAPH_COLOR_COUNT );
 				b2GraphColor* color = graphColors + colorIndex;
-				contactSim = b2ContactSimArray_Get( &color->contactSims, localIndex );
+				contactSim = b2Array_Get( color->contactSims, localIndex );
 			}
 			else
 			{
-				contactSim = b2ContactSimArray_Get( &awakeSet->contactSims, localIndex );
+				contactSim = b2Array_Get( awakeSet->contactSims, localIndex );
 			}
 
-			const b2Shape* shapeA = shapes + contact->shapeIdA;
-			const b2Shape* shapeB = shapes + contact->shapeIdB;
-			b2ShapeId shapeIdA = { shapeA->id + 1, worldId, shapeA->generation };
-			b2ShapeId shapeIdB = { shapeB->id + 1, worldId, shapeB->generation };
-			b2ContactId contactFullId = {
-				.index1 = contactId + 1,
-				.world0 = worldId,
-				.padding = 0,
-				.generation = contact->generation,
-			};
 			uint32_t flags = contact->flags;
 			uint32_t simFlags = contactSim->simFlags;
 
 			if ( simFlags & b2_simDisjoint )
 			{
 				// Bounding boxes no longer overlap
-				b2DestroyContact( world, contact, false );
+				b2DestroyContact( world, contact );
 				contact = NULL;
 				contactSim = NULL;
 			}
@@ -644,8 +848,19 @@ static void b2Collide( b2StepContext* context )
 
 				if ( flags & b2_contactEnableContactEvents )
 				{
+					const b2Shape* shapeA = shapes + contact->shapeIdA;
+					const b2Shape* shapeB = shapes + contact->shapeIdB;
+					b2ShapeId shapeIdA = { shapeA->id + 1, worldId, shapeA->generation };
+					b2ShapeId shapeIdB = { shapeB->id + 1, worldId, shapeB->generation };
+					b2ContactId contactFullId = {
+						.index1 = contactId + 1,
+						.world0 = worldId,
+						.padding = 0,
+						.generation = contact->generation,
+					};
+
 					b2ContactBeginTouchEvent event = { shapeIdA, shapeIdB, contactFullId };
-					b2ContactBeginTouchEventArray_Push( &world->contactBeginEvents, event );
+					b2Array_Push( world->contactBeginEvents, event );
 				}
 
 				B2_ASSERT( contactSim->manifold.pointCount > 0 );
@@ -662,12 +877,16 @@ static void b2Collide( b2StepContext* context )
 
 				// Contact sim pointer may have become orphaned due to awake set growth,
 				// so I just need to refresh it.
-				contactSim = b2ContactSimArray_Get( &awakeSet->contactSims, localIndex );
+				contactSim = b2Array_Get( awakeSet->contactSims, localIndex );
 
 				contactSim->simFlags &= ~b2_simStartedTouching;
 
+				// Add first for memcpy
 				b2AddContactToGraph( world, contactSim, contact );
+
+				// This destroys the contact sim
 				b2RemoveNonTouchingContact( world, b2_awakeSet, localIndex );
+
 				contactSim = NULL;
 			}
 			else if ( simFlags & b2_simStoppedTouching )
@@ -677,8 +896,19 @@ static void b2Collide( b2StepContext* context )
 
 				if ( contact->flags & b2_contactEnableContactEvents )
 				{
+					const b2Shape* shapeA = shapes + contact->shapeIdA;
+					const b2Shape* shapeB = shapes + contact->shapeIdB;
+					b2ShapeId shapeIdA = { shapeA->id + 1, worldId, shapeA->generation };
+					b2ShapeId shapeIdB = { shapeB->id + 1, worldId, shapeB->generation };
+					b2ContactId contactFullId = {
+						.index1 = contactId + 1,
+						.world0 = worldId,
+						.padding = 0,
+						.generation = contact->generation,
+					};
+
 					b2ContactEndTouchEvent event = { shapeIdA, shapeIdB, contactFullId };
-					b2ContactEndTouchEventArray_Push( world->contactEndEvents + endEventArrayIndex, event );
+					b2Array_Push( world->contactEndEvents[endEventArrayIndex], event );
 				}
 
 				B2_ASSERT( contactSim->manifold.pointCount == 0 );
@@ -687,6 +917,7 @@ static void b2Collide( b2StepContext* context )
 				int bodyIdA = contact->edges[0].bodyId;
 				int bodyIdB = contact->edges[1].bodyId;
 
+				// Add first for memcpy
 				b2AddNonTouchingContact( world, contact, contactSim );
 				b2RemoveContactFromGraph( world, bodyIdA, bodyIdB, colorIndex, localIndex );
 				contact = NULL;
@@ -702,136 +933,522 @@ static void b2Collide( b2StepContext* context )
 	b2ValidateContacts( world );
 
 	b2TracyCZoneEnd( contact_state );
-	b2TracyCZoneEnd( collide );
+}
+
+static void b2PrepareStepContext( b2World* world, b2StepContext* context )
+{
+	float timeStep = context->dt;
+	context->subStepCount = b2MaxInt( 1, context->subStepCount );
+
+	if ( timeStep > 0.0f )
+	{
+		context->inv_dt = 1.0f / timeStep;
+		context->h = timeStep / context->subStepCount;
+		context->inv_h = context->subStepCount * context->inv_dt;
+	}
+	else
+	{
+		context->inv_dt = 0.0f;
+		context->h = 0.0f;
+		context->inv_h = 0.0f;
+	}
+
+	world->inv_h = context->inv_h;
+	world->inv_dt = context->inv_dt;
+
+	// Hertz values get reduced for large time steps
+	float contactHertz = b2MinFloat( world->contactHertz, 0.125f * context->inv_h );
+	context->contactSoftness = b2MakeSoft( contactHertz, world->contactDampingRatio, context->h );
+	context->staticSoftness = b2MakeSoft( 2.0f * contactHertz, world->contactDampingRatio, context->h );
+
+	context->restitutionThreshold = world->restitutionThreshold;
+	context->maxLinearVelocity = world->maxLinearSpeed;
+	context->enableWarmStarting = world->enableWarmStarting;
+}
+
+static b2TaskBatch b2MakeTaskBatch( b2StepContext* context )
+{
+	int deferredCount = context->batchTaskBase == 0 && context->tasks[0].deferred ? 1 : 0;
+	b2AtomicStoreInt( &context->pendingCount, context->batchTaskCount - deferredCount );
+
+	return (b2TaskBatch){
+		.tasks = context->tasks + context->batchTaskBase,
+		.count = context->batchTaskCount,
+		.joinTasks = context->joinTree ? context->tasks : NULL,
+		.joinCount = context->joinTree ? 1 : 0,
+	};
+}
+
+static void b2LaunchTreeTask( b2StepContext* context, bool deferred )
+{
+	B2_ASSERT( context->treeStaged && context->treeLaunched == false );
+	context->batchTaskBase = 0;
+	context->batchTaskCount += 1;
+	context->treeLaunched = true;
+
+	if ( deferred == false )
+	{
+		context->tasks[0].deferred = false;
+		b2AtomicStoreInt( &context->treePending, 0 );
+	}
+}
+
+static void b2JoinTreeTask( b2StepContext* context )
+{
+	if ( context->treeStaged )
+	{
+		B2_ASSERT( b2AtomicLoadInt( &context->treePending ) == 0 );
+		context->treeStaged = false;
+		b2ValidateNoEnlarged( &context->world->broadPhase );
+	}
+}
+
+static void b2EnterSensors( b2World* world, b2StepContext* context )
+{
+	context->phase = b2_stepSensors;
+	context->sensorTicks = b2GetTicks();
+	b2BeginSensors( world );
+}
+
+static void b2EndStep( b2World* world )
+{
+	b2StepContext* context = world->stepContext;
+	B2_ASSERT( context->treeStaged == false );
+
+	world->profile.step = b2GetMilliseconds( context->stepTicks );
+
+	B2_ASSERT( b2GetStackAllocation( &world->stack ) == 0 );
+
+	world->maxCapacity.arenaByteCount =
+		b2MaxInt( world->maxCapacity.arenaByteCount, b2GetMaxStackAllocation( &world->stack ) );
+
+	// Ensure stack is large enough
+	b2GrowStack( &world->stack );
+
+	// Swap end event array buffers
+	world->endEventArrayIndex = 1 - world->endEventArrayIndex;
+	b2Array_Clear( world->sensorEndEvents[world->endEventArrayIndex] );
+	b2Array_Clear( world->contactEndEvents[world->endEventArrayIndex] );
+
+	if ( world->recording != NULL )
+	{
+		// Write the per-step StateHash while the world is still locked. Queries early return while
+		// locked, so this keeps the shared recording buffer single-writer without a lock. StateHash
+		// proves the simulation reproduced exactly on replay.
+		b2WorldId worldId = { (uint16_t)( world->worldId + 1 ), world->generation };
+		uint64_t hash = b2HashWorldState( world );
+		b2RecArgs_StateHash stateHash = { worldId, hash };
+		b2RecWrite_StateHash( world->recording, &stateHash );
+
+		// Grow the recorded bounds so a replay can frame the whole motion, not just frame 0
+		b2AABB bounds;
+		if ( b2ComputeWorldBounds( world, &bounds ) )
+		{
+			b2RecAccumulateBounds( world->recording, bounds );
+		}
+	}
+
+	context->phase = b2_stepIdle;
+	world->locked = false;
+
+	b2TracyCFrame;
+}
+
+static b2TaskBatch b2AdvanceStep( b2World* world )
+{
+	b2StepContext* context = world->stepContext;
+
+	for ( ;; )
+	{
+		b2ResetTaskBatch( context );
+
+		switch ( context->phase )
+		{
+			case b2_stepBegin:
+				context->phase = b2_stepCrossPairs;
+				context->pairTicks = b2GetTicks();
+				context->pairsUpdated = b2BeginPairs( world );
+				break;
+
+			case b2_stepCrossPairs:
+				context->phase = b2_stepSelfPairs;
+				if ( context->pairsUpdated )
+				{
+					b2StageSelfPairs( world );
+				}
+				break;
+
+			case b2_stepSelfPairs:
+				if ( context->pairsUpdated )
+				{
+					b2EndPairs( world );
+				}
+				world->profile.pairs = b2GetMilliseconds( context->pairTicks );
+
+				b2PrepareStepContext( world, context );
+
+				context->phase = b2_stepCollide;
+				context->collideTicks = b2GetTicks();
+				context->solveSkipped =
+					( context->dt > 0.0f ) == false || world->solverSets.data[b2_awakeSet].bodySims.count == 0;
+
+				b2BeginCollide( context );
+
+				if ( context->treeStaged && ( context->batchTaskCount > 0 || context->solveSkipped ) )
+				{
+					b2LaunchTreeTask( context, context->solveSkipped == false );
+				}
+				break;
+
+			case b2_stepCollide:
+				b2EndCollide( context );
+				world->profile.collide = b2GetMilliseconds( context->collideTicks );
+
+				// Integrate velocities, solve velocity constraints, and integrate positions.
+				if ( context->dt > 0.0f )
+				{
+					context->phase = b2_stepSolve;
+					context->solveTicks = b2GetTicks();
+					if ( b2BeginSolve( world, context ) )
+					{
+						B2_ASSERT( context->solveSkipped == false );
+						if ( context->treeStaged )
+						{
+							if ( context->treeLaunched )
+							{
+								context->joinTree = true;
+							}
+							else
+							{
+								b2LaunchTreeTask( context, false );
+							}
+						}
+						break;
+					}
+
+					world->profile.solve = b2GetMilliseconds( context->solveTicks );
+				}
+
+				B2_ASSERT( context->solveSkipped );
+				b2JoinTreeTask( context );
+				b2EnterSensors( world, context );
+				break;
+
+			case b2_stepSolve:
+				b2JoinTreeTask( context );
+				context->phase = b2_stepFinalize;
+				b2BeginFinalize( world, context );
+				break;
+
+			case b2_stepFinalize:
+				context->phase = b2_stepBullets;
+				b2BeginBullets( world, context );
+				break;
+
+			case b2_stepBullets:
+				b2EndBullets( world, context );
+				world->profile.solve = b2GetMilliseconds( context->solveTicks );
+				b2EnterSensors( world, context );
+				break;
+
+			case b2_stepSensors:
+				b2EndSensors( world );
+				world->profile.sensors = b2GetMilliseconds( context->sensorTicks );
+				b2EndStep( world );
+				return (b2TaskBatch){ 0 };
+
+			default:
+				B2_ASSERT( false );
+				return (b2TaskBatch){ 0 };
+		}
+
+		if ( context->batchTaskCount > 0 )
+		{
+			return b2MakeTaskBatch( context );
+		}
+	}
+}
+
+static b2TaskBatch b2StartStep( b2World* world, b2WorldId worldId, float timeStep, int subStepCount,
+								bool signalSemaphores )
+{
+	// Record step inputs before simulation runs
+	B2_REC( world, Step, worldId, timeStep, subStepCount );
+
+	// Prepare to capture events
+	// Ensure user does not access stale data if there is an early return
+	b2Array_Clear( world->bodyMoveEvents );
+	b2Array_Clear( world->sensorBeginEvents );
+	b2Array_Clear( world->contactBeginEvents );
+	b2Array_Clear( world->contactHitEvents );
+	b2Array_Clear( world->jointEvents );
+
+	world->profile = (b2Profile){ 0 };
+
+	world->locked = true;
+
+	b2StepContext* context = world->stepContext;
+	b2Semaphore* batchSemaphore = context->batchSemaphore;
+	b2Semaphore* treeSemaphore = context->treeSemaphore;
+	memset( context, 0, sizeof( b2StepContext ) );
+	context->batchSemaphore = batchSemaphore;
+	context->treeSemaphore = treeSemaphore;
+	context->signalSemaphores = signalSemaphores;
+	B2_ASSERT( signalSemaphores == false || ( batchSemaphore != NULL && treeSemaphore != NULL ) );
+
+	context->world = world;
+	context->dt = timeStep;
+	context->subStepCount = subStepCount;
+	context->phase = b2_stepBegin;
+	context->stepTicks = b2GetTicks();
+
+	{
+		b2Capacity* c = &world->maxCapacity;
+		c->staticShapeCount = b2MaxInt( c->staticShapeCount, world->broadPhase.trees[b2_staticBody].proxyCount );
+		c->dynamicShapeCount = b2MaxInt( c->dynamicShapeCount, world->broadPhase.trees[b2_dynamicBody].proxyCount );
+
+		int staticBodyCount = world->solverSets.data[b2_staticSet].bodySims.count;
+		c->staticBodyCount = b2MaxInt( c->staticBodyCount, staticBodyCount );
+
+		// this includes kinematic bodies
+		int totalBodyCount = b2GetIdCount( &world->bodyIdPool );
+		c->dynamicBodyCount = b2MaxInt( c->dynamicBodyCount, totalBodyCount - staticBodyCount );
+
+		int totalContactCount = b2GetIdCount( &world->contactIdPool );
+		c->contactCount = b2MaxInt( c->contactCount, totalContactCount );
+	}
+
+	return b2AdvanceStep( world );
+}
+
+static b2TaskBatch b2ContinueStepInternal( b2World* world )
+{
+	b2StepContext* context = world->stepContext;
+	B2_UNUSED( context );
+	B2_ASSERT( b2AtomicLoadInt( &context->pendingCount ) == 0 );
+	B2_ASSERT( context->joinTree == false || b2AtomicLoadInt( &context->treePending ) == 0 );
+	return b2AdvanceStep( world );
+}
+
+typedef struct b2StepDriver
+{
+	b2World* world;
+	void* treeTask;
+	int enqueueCount;
+	bool useFinish;
+} b2StepDriver;
+
+static void b2RunTaskBatch( b2StepDriver* driver, b2TaskBatch batch )
+{
+	b2World* world = driver->world;
+	void* userContext = world->userTaskContext;
+
+	void* handles[B2_STEP_TASK_CAPACITY];
+	bool waitBatch = false;
+	int lastIndex = batch.count - 1;
+	B2_ASSERT( 0 <= lastIndex && lastIndex < B2_STEP_TASK_CAPACITY );
+
+	for ( int i = 0; i < lastIndex; ++i )
+	{
+		const b2Task* task = batch.tasks + i;
+		void* handle = NULL;
+		if ( driver->enqueueCount < B2_MAX_TASKS )
+		{
+			handle = world->enqueueTaskFcn( task->fcn, task->context, userContext );
+			driver->enqueueCount += 1;
+		}
+		else
+		{
+			task->fcn( task->context );
+		}
+
+		if ( task->deferred )
+		{
+			B2_ASSERT( driver->treeTask == NULL );
+			driver->treeTask = handle;
+			handles[i] = NULL;
+		}
+		else
+		{
+			handles[i] = handle;
+			waitBatch = true;
+		}
+	}
+
+	const b2Task* lastTask = batch.tasks + lastIndex;
+	waitBatch = waitBatch || lastTask->deferred == false;
+	lastTask->fcn( lastTask->context );
+
+	if ( driver->useFinish )
+	{
+		for ( int i = 0; i < lastIndex; ++i )
+		{
+			if ( handles[i] != NULL )
+			{
+				world->finishTaskFcn( handles[i], userContext );
+			}
+		}
+	}
+	else if ( waitBatch )
+	{
+		b2WaitSemaphore( world->stepContext->batchSemaphore );
+	}
+
+	if ( batch.joinCount > 0 )
+	{
+		if ( driver->useFinish )
+		{
+			if ( driver->treeTask != NULL )
+			{
+				world->finishTaskFcn( driver->treeTask, userContext );
+			}
+		}
+		else
+		{
+			b2WaitSemaphore( world->stepContext->treeSemaphore );
+		}
+
+		driver->treeTask = NULL;
+	}
 }
 
 void b2World_Step( b2WorldId worldId, float timeStep, int subStepCount )
 {
-	B2_ASSERT( b2IsValidFloat( timeStep ) );
-	B2_ASSERT( 0 < subStepCount );
+	B2_CHECK_INPUT( b2IsValidFloat( timeStep ) );
 
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
 	if ( world->locked )
 	{
-		return;
-	}
-
-	// Prepare to capture events
-	// Ensure user does not access stale data if there is an early return
-	b2BodyMoveEventArray_Clear( &world->bodyMoveEvents );
-	b2SensorBeginTouchEventArray_Clear( &world->sensorBeginEvents );
-	b2ContactBeginTouchEventArray_Clear( &world->contactBeginEvents );
-	b2ContactHitEventArray_Clear( &world->contactHitEvents );
-	b2JointEventArray_Clear( &world->jointEvents );
-
-	world->profile = (b2Profile){ 0 };
-
-	if ( timeStep == 0.0f )
-	{
-		// Swap end event array buffers
-		world->endEventArrayIndex = 1 - world->endEventArrayIndex;
-		b2SensorEndTouchEventArray_Clear( world->sensorEndEvents + world->endEventArrayIndex );
-		b2ContactEndTouchEventArray_Clear( world->contactEndEvents + world->endEventArrayIndex );
-
-		// todo_erin would be useful to still process collision while paused
+		b2TracyCFrame;
 		return;
 	}
 
 	b2TracyCZoneNC( world_step, "Step", b2_colorBox2DGreen, true );
 
-	world->locked = true;
-	world->activeTaskCount = 0;
-	world->taskCount = 0;
-
-	uint64_t stepTicks = b2GetTicks();
-
-	// Update collision pairs and create contacts
+	if ( world->useScheduler )
 	{
-		uint64_t pairTicks = b2GetTicks();
-		b2UpdateBroadPhasePairs( world );
-		world->profile.pairs = b2GetMilliseconds( pairTicks );
+		if ( world->scheduler == NULL )
+		{
+			world->scheduler = b2CreateScheduler( world->workerCount );
+			world->userTaskContext = world->scheduler;
+		}
+
+		b2ResetScheduler( world->scheduler );
 	}
 
-	b2StepContext context = { 0 };
-	context.world = world;
-	context.dt = timeStep;
-	context.subStepCount = b2MaxInt( 1, subStepCount );
+	b2StepDriver driver = {
+		.world = world,
+		.treeTask = NULL,
+		.enqueueCount = 0,
+		.useFinish = world->finishTaskFcn != NULL,
+	};
 
-	if ( timeStep > 0.0f )
+	b2TaskBatch batch = b2StartStep( world, worldId, timeStep, subStepCount, driver.useFinish == false );
+	while ( batch.count > 0 )
 	{
-		context.inv_dt = 1.0f / timeStep;
-		context.h = timeStep / context.subStepCount;
-		context.inv_h = context.subStepCount * context.inv_dt;
+		switch ( world->stepContext->phase )
+		{
+			case b2_stepCrossPairs:
+			case b2_stepSelfPairs:
+			{
+				b2TracyCZoneNC( find_pairs, "Find Pairs", b2_colorMediumSlateBlue, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( find_pairs );
+			}
+			break;
+
+			case b2_stepCollide:
+			{
+				b2TracyCZoneNC( collide, "Narrow Phase", b2_colorDodgerBlue, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( collide );
+			}
+			break;
+
+			case b2_stepSolve:
+			{
+				b2TracyCZoneNC( solve_constraints, "Solve Constraints", b2_colorIndigo, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( solve_constraints );
+			}
+			break;
+
+			case b2_stepFinalize:
+			{
+				b2TracyCZoneNC( update_transforms, "Update Transforms", b2_colorMediumSeaGreen, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( update_transforms );
+			}
+			break;
+
+			case b2_stepBullets:
+			{
+				b2TracyCZoneNC( bullets, "Bullets", b2_colorLightYellow, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( bullets );
+			}
+			break;
+
+			case b2_stepSensors:
+			{
+				b2TracyCZoneNC( sensors, "Sensors", b2_colorMediumPurple, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( sensors );
+			}
+			break;
+
+			default:
+				B2_ASSERT( false );
+				break;
+		}
+
+		batch = b2ContinueStepInternal( world );
 	}
-	else
-	{
-		context.inv_dt = 0.0f;
-		context.h = 0.0f;
-		context.inv_h = 0.0f;
-	}
 
-	world->inv_h = context.inv_h;
-
-	// Hertz values get reduced for large time steps
-	float contactHertz = b2MinFloat( world->contactHertz, 0.125f * context.inv_h );
-	context.contactSoftness = b2MakeSoft( contactHertz, world->contactDampingRatio, context.h );
-	context.staticSoftness = b2MakeSoft( 2.0f * contactHertz, world->contactDampingRatio, context.h );
-
-	context.restitutionThreshold = world->restitutionThreshold;
-	context.maxLinearVelocity = world->maxLinearSpeed;
-	context.enableWarmStarting = world->enableWarmStarting;
-
-	// Update contacts
-	{
-		uint64_t collideTicks = b2GetTicks();
-		b2Collide( &context );
-		world->profile.collide = b2GetMilliseconds( collideTicks );
-	}
-
-	// Integrate velocities, solve velocity constraints, and integrate positions.
-	if ( context.dt > 0.0f )
-	{
-		uint64_t solveTicks = b2GetTicks();
-		b2Solve( world, &context );
-		world->profile.solve = b2GetMilliseconds( solveTicks );
-	}
-
-	// Update sensors
-	{
-		uint64_t sensorTicks = b2GetTicks();
-		b2OverlapSensors( world );
-		world->profile.sensors = b2GetMilliseconds( sensorTicks );
-	}
-
-	world->profile.step = b2GetMilliseconds( stepTicks );
-
-	B2_ASSERT( b2GetArenaAllocation( &world->arena ) == 0 );
-
-	// Ensure stack is large enough
-	b2GrowArena( &world->arena );
-
-	// Make sure all tasks that were started were also finished
-	B2_ASSERT( world->activeTaskCount == 0 );
+	B2_ASSERT( driver.treeTask == NULL );
+	world->stepContext->enqueueCount = driver.enqueueCount;
 
 	b2TracyCZoneEnd( world_step );
-
-	// Swap end event array buffers
-	world->endEventArrayIndex = 1 - world->endEventArrayIndex;
-	b2SensorEndTouchEventArray_Clear( world->sensorEndEvents + world->endEventArrayIndex );
-	b2ContactEndTouchEventArray_Clear( world->contactEndEvents + world->endEventArrayIndex );
-	world->locked = false;
 }
 
-static void b2DrawShape( b2DebugDraw* draw, b2Shape* shape, b2Transform xf, b2HexColor color )
+b2TaskBatch b2World_BeginStep( b2WorldId worldId, float timeStep, int subStepCount )
+{
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( timeStep ), (b2TaskBatch){ 0 } );
+
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return (b2TaskBatch){ 0 };
+	}
+
+	return b2StartStep( world, worldId, timeStep, subStepCount, false );
+}
+
+b2TaskBatch b2World_ContinueStep( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	b2StepContext* context = world->stepContext;
+	B2_ASSERT( world->locked && context->phase != b2_stepIdle );
+	if ( context->phase == b2_stepIdle )
+	{
+		return (b2TaskBatch){ 0 };
+	}
+
+	return b2ContinueStepInternal( world );
+}
+
+static void b2DrawShape( b2DebugDraw* draw, b2Shape* shape, b2WorldTransform transform, b2HexColor color,
+						 bool drawChainNormals )
 {
 	switch ( shape->type )
 	{
 		case b2_capsuleShape:
 		{
 			b2Capsule* capsule = &shape->capsule;
-			b2Vec2 p1 = b2TransformPoint( xf, capsule->center1 );
-			b2Vec2 p2 = b2TransformPoint( xf, capsule->center2 );
+			b2Pos p1 = b2TransformWorldPoint( transform, capsule->center1 );
+			b2Pos p2 = b2TransformWorldPoint( transform, capsule->center2 );
 			draw->DrawSolidCapsuleFcn( p1, p2, capsule->radius, color, draw->context );
 		}
 		break;
@@ -839,35 +1456,42 @@ static void b2DrawShape( b2DebugDraw* draw, b2Shape* shape, b2Transform xf, b2He
 		case b2_circleShape:
 		{
 			b2Circle* circle = &shape->circle;
-			xf.p = b2TransformPoint( xf, circle->center );
-			draw->DrawSolidCircleFcn( xf, circle->radius, color, draw->context );
+			draw->DrawSolidCircleFcn( transform, circle->center, circle->radius, color, draw->context );
 		}
 		break;
 
 		case b2_polygonShape:
 		{
 			b2Polygon* poly = &shape->polygon;
-			draw->DrawSolidPolygonFcn( xf, poly->vertices, poly->count, poly->radius, color, draw->context );
+			draw->DrawSolidPolygonFcn( transform, poly->vertices, poly->count, poly->radius, color, draw->context );
 		}
 		break;
 
 		case b2_segmentShape:
 		{
 			b2Segment* segment = &shape->segment;
-			b2Vec2 p1 = b2TransformPoint( xf, segment->point1 );
-			b2Vec2 p2 = b2TransformPoint( xf, segment->point2 );
-			draw->DrawSegmentFcn( p1, p2, color, draw->context );
+			b2Pos p1 = b2TransformWorldPoint( transform, segment->point1 );
+			b2Pos p2 = b2TransformWorldPoint( transform, segment->point2 );
+			draw->DrawLineFcn( p1, p2, color, draw->context );
 		}
 		break;
 
 		case b2_chainSegmentShape:
 		{
 			b2Segment* segment = &shape->chainSegment.segment;
-			b2Vec2 p1 = b2TransformPoint( xf, segment->point1 );
-			b2Vec2 p2 = b2TransformPoint( xf, segment->point2 );
-			draw->DrawSegmentFcn( p1, p2, color, draw->context );
+			b2Pos p1 = b2TransformWorldPoint( transform, segment->point1 );
+			b2Pos p2 = b2TransformWorldPoint( transform, segment->point2 );
+			draw->DrawLineFcn( p1, p2, color, draw->context );
 			draw->DrawPointFcn( p2, 4.0f, color, draw->context );
-			draw->DrawSegmentFcn( p1, b2Lerp( p1, p2, 0.1f ), b2_colorPaleGreen, draw->context );
+
+			if ( drawChainNormals )
+			{
+				b2Pos c = b2LerpPos( p1, p2, 0.5f );
+				b2Vec2 e = b2Normalize( b2SubPos( p2, p1 ) );
+				b2Vec2 n = b2RightPerp( e );
+				float L = 0.2f * b2GetLengthUnitsPerMeter();
+				draw->DrawLineFcn( c, b2OffsetPos( c, b2MulSV( L, n ) ), b2_colorPaleGreen, draw->context );
+			}
 		}
 		break;
 
@@ -892,21 +1516,20 @@ static bool DrawQueryCallback( int proxyId, uint64_t userData, void* context )
 	b2World* world = drawContext->world;
 	b2DebugDraw* draw = drawContext->draw;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 	B2_ASSERT( shape->id == shapeId );
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2BodySim* bodySim = b2GetBodySim( world, body );
 
 	b2SetBit( &world->debugBodySet, shape->bodyId );
 
 	if ( draw->drawShapes )
 	{
-		b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
-		b2BodySim* bodySim = b2GetBodySim( world, body );
-
 		b2HexColor color;
 
-		if ( shape->customColor != 0 )
+		if ( shape->material.customColor != 0 )
 		{
-			color = shape->customColor;
+			color = shape->material.customColor;
 		}
 		else if ( body->type == b2_dynamicBody && body->mass == 0.0f )
 		{
@@ -921,11 +1544,15 @@ static bool DrawQueryCallback( int proxyId, uint64_t userData, void* context )
 		{
 			color = b2_colorWheat;
 		}
+		else if ( bodySim->flags & b2_hadTimeOfImpact )
+		{
+			color = b2_colorLime;
+		}
 		else if ( ( bodySim->flags & b2_isBullet ) && body->setIndex == b2_awakeSet )
 		{
 			color = b2_colorTurquoise;
 		}
-		else if ( body->isSpeedCapped )
+		else if ( body->flags & b2_isSpeedCapped )
 		{
 			color = b2_colorYellow;
 		}
@@ -950,19 +1577,12 @@ static bool DrawQueryCallback( int proxyId, uint64_t userData, void* context )
 			color = b2_colorGray;
 		}
 
-		b2DrawShape( draw, shape, bodySim->transform, color );
+		b2DrawShape( draw, shape, bodySim->transform, color, draw->drawChainNormals );
 	}
 
 	if ( draw->drawBounds )
 	{
-		b2AABB aabb = shape->fatAABB;
-
-		b2Vec2 vs[4] = { { aabb.lowerBound.x, aabb.lowerBound.y },
-						 { aabb.upperBound.x, aabb.lowerBound.y },
-						 { aabb.upperBound.x, aabb.upperBound.y },
-						 { aabb.lowerBound.x, aabb.upperBound.y } };
-
-		draw->DrawPolygonFcn( vs, 4, b2_colorGold, draw->context );
+		draw->DrawBoundsFcn( world->fatAABBs.data[shapeId], b2_colorGold, draw->context );
 	}
 
 	return true;
@@ -970,11 +1590,17 @@ static bool DrawQueryCallback( int proxyId, uint64_t userData, void* context )
 
 // todo this has varying order for moving shapes, causing flicker when overlapping shapes are moving
 // solution: display order by shape id modulus 3, keep 3 buckets in GLSolid* and flush in 3 passes.
-static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
+void b2World_Draw( b2WorldId worldId, b2DebugDraw* draw )
 {
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
 	B2_ASSERT( b2IsValidAABB( draw->drawingBounds ) );
 
-	const float k_impulseScale = 1.0f;
 	const float k_axisScale = 0.3f;
 	b2HexColor speculativeColor = b2_colorGainsboro;
 	b2HexColor addColor = b2_colorGreen;
@@ -982,10 +1608,6 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 	b2HexColor normalColor = b2_colorDimGray;
 	b2HexColor impulseColor = b2_colorMagenta;
 	b2HexColor frictionColor = b2_colorYellow;
-
-	b2HexColor graphColors[B2_GRAPH_COLOR_COUNT] = { b2_colorRed,		b2_colorOrange,	   b2_colorYellow, b2_colorGreen,
-													 b2_colorCyan,		b2_colorBlue,	   b2_colorViolet, b2_colorPink,
-													 b2_colorChocolate, b2_colorGoldenRod, b2_colorCoral,  b2_colorBlack };
 
 	int bodyCapacity = b2GetIdCapacity( &world->bodyIdPool );
 	b2SetBitCountAndClear( &world->debugBodySet, bodyCapacity );
@@ -996,12 +1618,15 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 	int contactCapacity = b2GetIdCapacity( &world->contactIdPool );
 	b2SetBitCountAndClear( &world->debugContactSet, contactCapacity );
 
+	int islandCapacity = b2GetIdCapacity( &world->islandIdPool );
+	b2SetBitCountAndClear( &world->debugIslandSet, islandCapacity );
+
 	struct DrawContext drawContext = { world, draw };
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2DynamicTree_Query( world->broadPhase.trees + i, draw->drawingBounds, B2_DEFAULT_MASK_BITS, DrawQueryCallback,
-							 &drawContext );
+		b2DynamicTree_OverlapAABBAll( world->broadPhase.trees + i, draw->drawingBounds, DrawQueryCallback,
+									  &drawContext );
 	}
 
 	uint32_t wordCount = world->debugBodySet.blockCount;
@@ -1014,16 +1639,16 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 			uint32_t ctz = b2CTZ64( word );
 			uint32_t bodyId = 64 * k + ctz;
 
-			b2Body* body = b2BodyArray_Get( &world->bodies, bodyId );
+			b2Body* body = b2Array_Get( world->bodies, (int)bodyId );
 
 			if ( draw->drawBodyNames && body->name[0] != 0 )
 			{
 				b2Vec2 offset = { 0.1f, 0.1f };
 				b2BodySim* bodySim = b2GetBodySim( world, body );
 
-				b2Transform transform = { bodySim->center, bodySim->transform.q };
-				b2Vec2 p = b2TransformPoint( transform, offset );
-				draw->DrawStringFcn( p, body->name, b2_colorBlueViolet, draw->context );
+				b2WorldTransform transform = { bodySim->center, bodySim->transform.q };
+				b2Pos p = b2TransformWorldPoint( transform, offset );
+				draw->DrawStringFcn( p, body->name, b2_colorWhiteSmoke, draw->context );
 			}
 
 			if ( draw->drawMass && body->type == b2_dynamicBody )
@@ -1031,11 +1656,11 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 				b2Vec2 offset = { 0.1f, 0.1f };
 				b2BodySim* bodySim = b2GetBodySim( world, body );
 
-				b2Transform transform = { bodySim->center, bodySim->transform.q };
+				b2WorldTransform transform = { bodySim->center, bodySim->transform.q };
+				draw->DrawLineFcn( bodySim->center0, bodySim->center, b2_colorWhiteSmoke, draw->context );
 				draw->DrawTransformFcn( transform, draw->context );
 
-				b2Vec2 p = b2TransformPoint( transform, offset );
-
+				b2Pos p = b2TransformWorldPoint( transform, offset );
 				char buffer[32];
 				snprintf( buffer, 32, "  %.2f", body->mass );
 				draw->DrawStringFcn( p, buffer, b2_colorWhite, draw->context );
@@ -1048,7 +1673,7 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 				{
 					int jointId = jointKey >> 1;
 					int edgeIndex = jointKey & 1;
-					b2Joint* joint = b2JointArray_Get( &world->joints, jointId );
+					b2Joint* joint = b2Array_Get( world->joints, jointId );
 
 					// avoid double draw
 					if ( b2GetBit( &world->debugJointSet, jointId ) == false )
@@ -1056,111 +1681,155 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 						b2DrawJoint( draw, world, joint );
 						b2SetBit( &world->debugJointSet, jointId );
 					}
-					else
-					{
-						// todo testing
-						edgeIndex += 0;
-					}
 
 					jointKey = joint->edges[edgeIndex].nextKey;
 				}
 			}
 
 			const float linearSlop = B2_LINEAR_SLOP;
-			if ( draw->drawContacts && body->type == b2_dynamicBody && body->setIndex == b2_awakeSet )
+			if ( draw->drawContacts && body->type == b2_dynamicBody )
 			{
 				int contactKey = body->headContactKey;
 				while ( contactKey != B2_NULL_INDEX )
 				{
 					int contactId = contactKey >> 1;
 					int edgeIndex = contactKey & 1;
-					b2Contact* contact = b2ContactArray_Get( &world->contacts, contactId );
+					b2Contact* contact = b2Array_Get( world->contacts, contactId );
 					contactKey = contact->edges[edgeIndex].nextKey;
-
-					if ( contact->setIndex != b2_awakeSet || contact->colorIndex == B2_NULL_INDEX )
-					{
-						continue;
-					}
 
 					// avoid double draw
 					if ( b2GetBit( &world->debugContactSet, contactId ) == false )
 					{
-						B2_ASSERT( 0 <= contact->colorIndex && contact->colorIndex < B2_GRAPH_COLOR_COUNT );
-
-						b2GraphColor* gc = world->constraintGraph.colors + contact->colorIndex;
-						b2ContactSim* contactSim = b2ContactSimArray_Get( &gc->contactSims, contact->localIndex );
+						b2ContactSim* contactSim = b2GetContactSim( world, contact );
+						b2Body* bodyA = b2Array_Get( world->bodies, contact->edges[0].bodyId );
+						b2BodySim* bodySimA = b2GetBodySim( world, bodyA );
+						b2Body* bodyB = b2Array_Get( world->bodies, contact->edges[1].bodyId );
+						b2BodySim* bodySimB = b2GetBodySim( world, bodyB );
 						int pointCount = contactSim->manifold.pointCount;
 						b2Vec2 normal = contactSim->manifold.normal;
 						char buffer[32];
 
 						for ( int j = 0; j < pointCount; ++j )
 						{
-							b2ManifoldPoint* point = contactSim->manifold.points + j;
+							b2ManifoldPoint* mp = contactSim->manifold.points + j;
 
-							if ( draw->drawGraphColors )
+							b2Pos p;
+							if ( draw->drawAnchorA )
+							{
+								p = b2OffsetPos( bodySimA->center, mp->anchorA );
+							}
+							else
+							{
+								p = b2OffsetPos( bodySimB->center, mp->anchorB );
+							}
+
+							if ( draw->drawGraphColors && contact->colorIndex != B2_NULL_INDEX )
 							{
 								// graph color
 								float pointSize = contact->colorIndex == B2_OVERFLOW_INDEX ? 7.5f : 5.0f;
-								draw->DrawPointFcn( point->point, pointSize, graphColors[contact->colorIndex], draw->context );
+								draw->DrawPointFcn( p, pointSize, b2GetGraphColor( contact->colorIndex ),
+													draw->context );
 								// m_context->draw.DrawString(point->position, "%d", point->color);
 							}
-							else if ( point->separation > linearSlop )
+							else if ( mp->separation > linearSlop )
 							{
 								// Speculative
-								draw->DrawPointFcn( point->point, 5.0f, speculativeColor, draw->context );
+								draw->DrawPointFcn( p, 5.0f, speculativeColor, draw->context );
 							}
-							else if ( point->persisted == false )
+							else if ( mp->persisted == false )
 							{
 								// Add
-								draw->DrawPointFcn( point->point, 10.0f, addColor, draw->context );
+								draw->DrawPointFcn( p, 10.0f, addColor, draw->context );
 							}
-							else if ( point->persisted == true )
+							else if ( mp->persisted == true )
 							{
 								// Persist
-								draw->DrawPointFcn( point->point, 5.0f, persistColor, draw->context );
+								draw->DrawPointFcn( p, 5.0f, persistColor, draw->context );
 							}
 
 							if ( draw->drawContactNormals )
 							{
-								b2Vec2 p1 = point->point;
-								b2Vec2 p2 = b2MulAdd( p1, k_axisScale, normal );
-								draw->DrawSegmentFcn( p1, p2, normalColor, draw->context );
+								b2Pos p1 = p;
+								b2Pos p2 = b2OffsetPos( p1, b2MulSV( k_axisScale, normal ) );
+								draw->DrawLineFcn( p1, p2, normalColor, draw->context );
+
+								snprintf( buffer, B2_ARRAY_COUNT( buffer ), " %.2f", mp->separation );
+								draw->DrawStringFcn( p1, buffer, b2_colorWhite, draw->context );
 							}
-							else if ( draw->drawContactImpulses )
+							else if ( draw->drawContactForces )
 							{
-								b2Vec2 p1 = point->point;
-								b2Vec2 p2 = b2MulAdd( p1, k_impulseScale * point->normalImpulse, normal );
-								draw->DrawSegmentFcn( p1, p2, impulseColor, draw->context );
-								snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%.1f", 1000.0f * point->normalImpulse );
+								// todo validate
+								// multiply by one-half due to relax iteration
+								float force = 0.5f * mp->totalNormalImpulse * world->inv_dt;
+								b2Pos p1 = p;
+								b2Pos p2 = b2OffsetPos( p1, b2MulSV( draw->forceScale * force, normal ) );
+								draw->DrawLineFcn( p1, p2, impulseColor, draw->context );
+								snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%.1f", force );
 								draw->DrawStringFcn( p1, buffer, b2_colorWhite, draw->context );
 							}
 
 							if ( draw->drawContactFeatures )
 							{
-								snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%d", point->id );
-								draw->DrawStringFcn( point->point, buffer, b2_colorOrange, draw->context );
+								snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%d", mp->id );
+								draw->DrawStringFcn( p, buffer, b2_colorOrange, draw->context );
 							}
 
-							if ( draw->drawFrictionImpulses )
+							if ( draw->drawFrictionForces )
 							{
+								float force = 0.5f * mp->tangentImpulse * world->inv_h;
 								b2Vec2 tangent = b2RightPerp( normal );
-								b2Vec2 p1 = point->point;
-								b2Vec2 p2 = b2MulAdd( p1, k_impulseScale * point->tangentImpulse, tangent );
-								draw->DrawSegmentFcn( p1, p2, frictionColor, draw->context );
-								snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%.1f", 1000.0f * point->tangentImpulse );
+								b2Pos p1 = p;
+								b2Pos p2 = b2OffsetPos( p1, b2MulSV( draw->forceScale * force, tangent ) );
+								draw->DrawLineFcn( p1, p2, frictionColor, draw->context );
+								snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%.1f", force );
 								draw->DrawStringFcn( p1, buffer, b2_colorWhite, draw->context );
 							}
 						}
 
 						b2SetBit( &world->debugContactSet, contactId );
 					}
-					else
-					{
-						// todo testing
-						edgeIndex += 0;
-					}
 
 					contactKey = contact->edges[edgeIndex].nextKey;
+				}
+			}
+
+			if ( draw->drawIslands )
+			{
+				int islandId = body->islandId;
+				if ( islandId != B2_NULL_INDEX && b2GetBit( &world->debugIslandSet, islandId ) == false )
+				{
+					b2Island* island = world->islands.data + islandId;
+					if ( island->setIndex == B2_NULL_INDEX )
+					{
+						continue;
+					}
+
+					int shapeCount = 0;
+					b2AABB aabb = {
+						.lowerBound = { FLT_MAX, FLT_MAX },
+						.upperBound = { -FLT_MAX, -FLT_MAX },
+					};
+
+					for ( int bodyIndex = 0; bodyIndex < island->bodies.count; ++bodyIndex )
+					{
+						int islandBodyId = island->bodies.data[bodyIndex];
+						b2Body* islandBody = b2Array_Get( world->bodies, islandBodyId );
+						int shapeId = islandBody->headShapeId;
+						while ( shapeId != B2_NULL_INDEX )
+						{
+							b2Shape* shape = b2Array_Get( world->shapes, shapeId );
+							aabb = b2AABB_Union( aabb, world->fatAABBs.data[shapeId] );
+							shapeCount += 1;
+							shapeId = shape->nextShapeId;
+						}
+					}
+
+					if ( shapeCount > 0 )
+					{
+						draw->DrawBoundsFcn( aabb, b2_colorOrangeRed, draw->context );
+					}
+
+					b2SetBit( &world->debugIslandSet, islandId );
 				}
 			}
 
@@ -1170,334 +1839,39 @@ static void b2DrawWithBounds( b2World* world, b2DebugDraw* draw )
 	}
 }
 
-void b2World_Draw( b2WorldId worldId, b2DebugDraw* draw )
+bool b2ComputeWorldBounds( b2World* world, b2AABB* bounds )
 {
-	b2World* world = b2GetWorldFromId( worldId );
-	B2_ASSERT( world->locked == false );
-	if ( world->locked )
-	{
-		return;
-	}
+	b2AABB worldBounds = { 0 };
+	bool haveBounds = false;
 
-	// todo it seems bounds drawing is fast enough for regular usage
-	if ( draw->useDrawingBounds )
+	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2DrawWithBounds( world, draw );
-		return;
-	}
-
-	if ( draw->drawShapes )
-	{
-		int setCount = world->solverSets.count;
-		for ( int setIndex = 0; setIndex < setCount; ++setIndex )
+		b2DynamicTree* tree = world->broadPhase.trees + i;
+		if ( b2DynamicTree_GetProxyCount( tree ) == 0 )
 		{
-			b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, setIndex );
-			int bodyCount = set->bodySims.count;
-			for ( int bodyIndex = 0; bodyIndex < bodyCount; ++bodyIndex )
-			{
-				b2BodySim* bodySim = set->bodySims.data + bodyIndex;
-				b2Body* body = b2BodyArray_Get( &world->bodies, bodySim->bodyId );
-				B2_ASSERT( body->setIndex == setIndex );
-
-				b2Transform xf = bodySim->transform;
-				int shapeId = body->headShapeId;
-				while ( shapeId != B2_NULL_INDEX )
-				{
-					b2Shape* shape = world->shapes.data + shapeId;
-					b2HexColor color;
-
-					if ( shape->customColor != 0 )
-					{
-						color = shape->customColor;
-					}
-					else if ( body->type == b2_dynamicBody && body->mass == 0.0f )
-					{
-						// Bad body
-						color = b2_colorRed;
-					}
-					else if ( body->setIndex == b2_disabledSet )
-					{
-						color = b2_colorSlateGray;
-					}
-					else if ( shape->sensorIndex != B2_NULL_INDEX )
-					{
-						color = b2_colorWheat;
-					}
-					else if ( ( bodySim->flags & b2_isBullet ) && body->setIndex == b2_awakeSet )
-					{
-						color = b2_colorTurquoise;
-					}
-					else if ( body->isSpeedCapped )
-					{
-						color = b2_colorYellow;
-					}
-					else if ( bodySim->flags & b2_isFast )
-					{
-						color = b2_colorSalmon;
-					}
-					else if ( body->type == b2_staticBody )
-					{
-						color = b2_colorPaleGreen;
-					}
-					else if ( body->type == b2_kinematicBody )
-					{
-						color = b2_colorRoyalBlue;
-					}
-					else if ( body->setIndex == b2_awakeSet )
-					{
-						color = b2_colorPink;
-					}
-					else
-					{
-						color = b2_colorGray;
-					}
-
-					b2DrawShape( draw, shape, xf, color );
-					shapeId = shape->nextShapeId;
-				}
-			}
+			continue;
 		}
+
+		b2AABB treeBounds = b2DynamicTree_GetRootBounds( tree );
+		worldBounds = haveBounds ? b2AABB_Union( worldBounds, treeBounds ) : treeBounds;
+		haveBounds = true;
 	}
 
-	if ( draw->drawJoints )
+	*bounds = worldBounds;
+	return haveBounds;
+}
+
+b2AABB b2World_GetBounds( b2WorldId worldId )
+{
+	b2World* world = b2GetUnlockedWorldFromId( worldId );
+	if ( world == NULL )
 	{
-		int count = world->joints.count;
-		for ( int i = 0; i < count; ++i )
-		{
-			b2Joint* joint = world->joints.data + i;
-			if ( joint->setIndex == B2_NULL_INDEX )
-			{
-				continue;
-			}
-
-			b2DrawJoint( draw, world, joint );
-		}
+		return (b2AABB){ 0 };
 	}
 
-	if ( draw->drawBounds )
-	{
-		b2HexColor color = b2_colorGold;
-
-		int setCount = world->solverSets.count;
-		for ( int setIndex = 0; setIndex < setCount; ++setIndex )
-		{
-			b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, setIndex );
-			int bodyCount = set->bodySims.count;
-			for ( int bodyIndex = 0; bodyIndex < bodyCount; ++bodyIndex )
-			{
-				b2BodySim* bodySim = set->bodySims.data + bodyIndex;
-
-				char buffer[32];
-				snprintf( buffer, 32, "%d", bodySim->bodyId );
-				draw->DrawStringFcn( bodySim->center, buffer, b2_colorWhite, draw->context );
-
-				b2Body* body = b2BodyArray_Get( &world->bodies, bodySim->bodyId );
-				B2_ASSERT( body->setIndex == setIndex );
-
-				int shapeId = body->headShapeId;
-				while ( shapeId != B2_NULL_INDEX )
-				{
-					b2Shape* shape = world->shapes.data + shapeId;
-					b2AABB aabb = shape->fatAABB;
-
-					b2Vec2 vs[4] = { { aabb.lowerBound.x, aabb.lowerBound.y },
-									 { aabb.upperBound.x, aabb.lowerBound.y },
-									 { aabb.upperBound.x, aabb.upperBound.y },
-									 { aabb.lowerBound.x, aabb.upperBound.y } };
-
-					draw->DrawPolygonFcn( vs, 4, color, draw->context );
-
-					shapeId = shape->nextShapeId;
-				}
-			}
-		}
-	}
-
-	if ( draw->drawBodyNames )
-	{
-		b2Vec2 offset = { 0.05f, 0.05f };
-		int count = world->bodies.count;
-		for ( int i = 0; i < count; ++i )
-		{
-			b2Body* body = world->bodies.data + i;
-			if ( body->setIndex == B2_NULL_INDEX )
-			{
-				continue;
-			}
-
-			if ( body->name[0] == 0 )
-			{
-				continue;
-			}
-
-			b2BodySim* bodySim = b2GetBodySim( world, body );
-
-			b2Transform transform = { bodySim->center, bodySim->transform.q };
-			b2Vec2 p = b2TransformPoint( transform, offset );
-			draw->DrawStringFcn( p, body->name, b2_colorBlueViolet, draw->context );
-		}
-	}
-
-	if ( draw->drawMass )
-	{
-		b2Vec2 offset = { 0.1f, 0.1f };
-		int setCount = world->solverSets.count;
-		for ( int setIndex = 0; setIndex < setCount; ++setIndex )
-		{
-			b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, setIndex );
-			int bodyCount = set->bodySims.count;
-			for ( int bodyIndex = 0; bodyIndex < bodyCount; ++bodyIndex )
-			{
-				b2BodySim* bodySim = set->bodySims.data + bodyIndex;
-
-				b2Transform transform = { bodySim->center, bodySim->transform.q };
-				draw->DrawTransformFcn( transform, draw->context );
-
-				b2Vec2 p = b2TransformPoint( transform, offset );
-
-				char buffer[32];
-				float mass = bodySim->invMass > 0.0f ? 1.0f / bodySim->invMass : 0.0f;
-					snprintf( buffer, 32, "  %.2f", mass );
-					draw->DrawStringFcn( p, buffer, b2_colorWhite, draw->context );
-			}
-		}
-	}
-
-	if ( draw->drawContacts )
-	{
-		const float k_impulseScale = 1.0f;
-		const float k_axisScale = 0.3f;
-		const float linearSlop = B2_LINEAR_SLOP;
-
-		b2HexColor speculativeColor = b2_colorLightGray;
-		b2HexColor addColor = b2_colorGreen;
-		b2HexColor persistColor = b2_colorBlue;
-		b2HexColor normalColor = b2_colorDimGray;
-		b2HexColor impulseColor = b2_colorMagenta;
-		b2HexColor frictionColor = b2_colorYellow;
-
-		b2HexColor colors[B2_GRAPH_COLOR_COUNT] = { b2_colorRed,	   b2_colorOrange,	  b2_colorYellow, b2_colorGreen,
-													b2_colorCyan,	   b2_colorBlue,	  b2_colorViolet, b2_colorPink,
-													b2_colorChocolate, b2_colorGoldenRod, b2_colorCoral,  b2_colorBlack };
-
-		for ( int colorIndex = 0; colorIndex < B2_GRAPH_COLOR_COUNT; ++colorIndex )
-		{
-			b2GraphColor* graphColor = world->constraintGraph.colors + colorIndex;
-
-			int contactCount = graphColor->contactSims.count;
-			for ( int contactIndex = 0; contactIndex < contactCount; ++contactIndex )
-			{
-				b2ContactSim* contact = graphColor->contactSims.data + contactIndex;
-				int pointCount = contact->manifold.pointCount;
-				b2Vec2 normal = contact->manifold.normal;
-				char buffer[32];
-
-				for ( int j = 0; j < pointCount; ++j )
-				{
-					b2ManifoldPoint* point = contact->manifold.points + j;
-
-					if ( draw->drawGraphColors && 0 <= colorIndex && colorIndex <= B2_GRAPH_COLOR_COUNT )
-					{
-						// graph color
-						float pointSize = colorIndex == B2_OVERFLOW_INDEX ? 7.5f : 5.0f;
-						draw->DrawPointFcn( point->point, pointSize, colors[colorIndex], draw->context );
-						// m_context->draw.DrawString(point->position, "%d", point->color);
-					}
-					else if ( point->separation > linearSlop )
-					{
-						// Speculative
-						draw->DrawPointFcn( point->point, 5.0f, speculativeColor, draw->context );
-					}
-					else if ( point->persisted == false )
-					{
-						// Add
-						draw->DrawPointFcn( point->point, 10.0f, addColor, draw->context );
-					}
-					else if ( point->persisted == true )
-					{
-						// Persist
-						draw->DrawPointFcn( point->point, 5.0f, persistColor, draw->context );
-					}
-
-					if ( draw->drawContactNormals )
-					{
-						b2Vec2 p1 = point->point;
-						b2Vec2 p2 = b2MulAdd( p1, k_axisScale, normal );
-						draw->DrawSegmentFcn( p1, p2, normalColor, draw->context );
-					}
-					else if ( draw->drawContactImpulses )
-					{
-						b2Vec2 p1 = point->point;
-						b2Vec2 p2 = b2MulAdd( p1, k_impulseScale * point->totalNormalImpulse, normal );
-						draw->DrawSegmentFcn( p1, p2, impulseColor, draw->context );
-						snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%.2f", 1000.0f * point->totalNormalImpulse );
-						draw->DrawStringFcn( p1, buffer, b2_colorWhite, draw->context );
-					}
-
-					if ( draw->drawContactFeatures )
-					{
-						snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%d", point->id );
-						draw->DrawStringFcn( point->point, buffer, b2_colorOrange, draw->context );
-					}
-
-					if ( draw->drawFrictionImpulses )
-					{
-						b2Vec2 tangent = b2RightPerp( normal );
-						b2Vec2 p1 = point->point;
-						b2Vec2 p2 = b2MulAdd( p1, k_impulseScale * point->tangentImpulse, tangent );
-						draw->DrawSegmentFcn( p1, p2, frictionColor, draw->context );
-						snprintf( buffer, B2_ARRAY_COUNT( buffer ), "%.2f", point->tangentImpulse );
-						draw->DrawStringFcn( p1, buffer, b2_colorWhite, draw->context );
-					}
-				}
-			}
-		}
-	}
-
-	if ( draw->drawIslands )
-	{
-		int count = world->islands.count;
-		for ( int i = 0; i < count; ++i )
-		{
-			b2Island* island = world->islands.data + i;
-			if ( island->setIndex == B2_NULL_INDEX )
-			{
-				continue;
-			}
-
-			int shapeCount = 0;
-			b2AABB aabb = {
-				.lowerBound = { FLT_MAX, FLT_MAX },
-				.upperBound = { -FLT_MAX, -FLT_MAX },
-			};
-
-			int bodyId = island->headBody;
-			while ( bodyId != B2_NULL_INDEX )
-			{
-				b2Body* body = b2BodyArray_Get( &world->bodies, bodyId );
-				int shapeId = body->headShapeId;
-				while ( shapeId != B2_NULL_INDEX )
-				{
-					b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
-					aabb = b2AABB_Union( aabb, shape->fatAABB );
-					shapeCount += 1;
-					shapeId = shape->nextShapeId;
-				}
-
-				bodyId = body->islandNext;
-			}
-
-			if ( shapeCount > 0 )
-			{
-				b2Vec2 vs[4] = { { aabb.lowerBound.x, aabb.lowerBound.y },
-								 { aabb.upperBound.x, aabb.lowerBound.y },
-								 { aabb.upperBound.x, aabb.upperBound.y },
-								 { aabb.lowerBound.x, aabb.upperBound.y } };
-
-				draw->DrawPolygonFcn( vs, 4, b2_colorOrangeRed, draw->context );
-			}
-		}
-	}
+	b2AABB bounds;
+	b2ComputeWorldBounds( world, &bounds );
+	return bounds;
 }
 
 b2BodyEvents b2World_GetBodyEvents( b2WorldId worldId )
@@ -1774,6 +2148,8 @@ void b2World_EnableSleeping( b2WorldId worldId, bool flag )
 		return;
 	}
 
+	B2_REC( world, WorldEnableSleeping, worldId, flag );
+
 	if ( flag == world->enableSleep )
 	{
 		return;
@@ -1786,7 +2162,7 @@ void b2World_EnableSleeping( b2WorldId worldId, bool flag )
 		int setCount = world->solverSets.count;
 		for ( int i = b2_firstSleepingSet; i < setCount; ++i )
 		{
-			b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, i );
+			b2SolverSet* set = b2Array_Get( world->solverSets, i );
 			if ( set->bodySims.count > 0 )
 			{
 				b2WakeSolverSet( world, i );
@@ -1810,6 +2186,8 @@ void b2World_EnableWarmStarting( b2WorldId worldId, bool flag )
 		return;
 	}
 
+	B2_REC( world, WorldEnableWarmStarting, worldId, flag );
+
 	world->enableWarmStarting = flag;
 }
 
@@ -1819,10 +2197,22 @@ bool b2World_IsWarmStartingEnabled( b2WorldId worldId )
 	return world->enableWarmStarting;
 }
 
+void b2World_EnableSSE2Fallback( b2WorldId worldId, bool flag )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	world->simdWidth = flag ? 4 : b2GetSIMDWidth();
+}
+
 int b2World_GetAwakeBodyCount( b2WorldId worldId )
 {
 	b2World* world = b2GetWorldFromId( worldId );
-	b2SolverSet* awakeSet = b2SolverSetArray_Get( &world->solverSets, b2_awakeSet );
+	b2SolverSet* awakeSet = b2Array_Get( world->solverSets, b2_awakeSet );
 	return awakeSet->bodySims.count;
 }
 
@@ -1835,6 +2225,8 @@ void b2World_EnableContinuous( b2WorldId worldId, bool flag )
 		return;
 	}
 
+	B2_REC( world, WorldEnableContinuous, worldId, flag );
+
 	world->enableContinuous = flag;
 }
 
@@ -1846,12 +2238,16 @@ bool b2World_IsContinuousEnabled( b2WorldId worldId )
 
 void b2World_SetRestitutionThreshold( b2WorldId worldId, float value )
 {
+	B2_CHECK_INPUT( b2IsValidFloat( value ) );
+
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
 	if ( world->locked )
 	{
 		return;
 	}
+
+	B2_REC( world, WorldSetRestitutionThreshold, worldId, value );
 
 	world->restitutionThreshold = b2ClampFloat( value, 0.0f, FLT_MAX );
 }
@@ -1862,7 +2258,29 @@ float b2World_GetRestitutionThreshold( b2WorldId worldId )
 	return world->restitutionThreshold;
 }
 
-void b2World_SetHitEventThreshold( b2WorldId worldId, float value )
+void b2World_SetRestitutionIterations( b2WorldId worldId, int iterations )
+{
+	B2_CHECK_INPUT( iterations >= 0 );
+
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	B2_REC( world, WorldSetRestitutionIterations, worldId, iterations );
+
+	world->restitutionIterations = b2ClampInt( iterations, 0, B2_MAX_RESTITUTION_ITERATIONS );
+}
+
+int b2World_GetRestitutionIterations( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->restitutionIterations;
+}
+
+void b2World_EnableRestitutionPropagation( b2WorldId worldId, bool flag )
 {
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
@@ -1870,6 +2288,30 @@ void b2World_SetHitEventThreshold( b2WorldId worldId, float value )
 	{
 		return;
 	}
+
+	B2_REC( world, WorldEnableRestitutionPropagation, worldId, flag );
+
+	world->enableRestitutionPropagation = flag;
+}
+
+bool b2World_IsRestitutionPropagationEnabled( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->enableRestitutionPropagation;
+}
+
+void b2World_SetHitEventThreshold( b2WorldId worldId, float value )
+{
+	B2_CHECK_INPUT( b2IsValidFloat( value ) );
+
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	B2_REC( world, WorldSetHitEventThreshold, worldId, value );
 
 	world->hitEventThreshold = b2ClampFloat( value, 0.0f, FLT_MAX );
 }
@@ -1882,21 +2324,35 @@ float b2World_GetHitEventThreshold( b2WorldId worldId )
 
 void b2World_SetContactTuning( b2WorldId worldId, float hertz, float dampingRatio, float pushSpeed )
 {
+	B2_CHECK_INPUT( b2IsValidFloat( hertz ) );
+	B2_CHECK_INPUT( b2IsValidFloat( dampingRatio ) );
+	B2_CHECK_INPUT( b2IsValidFloat( pushSpeed ) );
+
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
 	if ( world->locked )
 	{
 		return;
 	}
+
+	B2_REC( world, WorldSetContactTuning, worldId, hertz, dampingRatio, pushSpeed );
 
 	world->contactHertz = b2ClampFloat( hertz, 0.0f, FLT_MAX );
 	world->contactDampingRatio = b2ClampFloat( dampingRatio, 0.0f, FLT_MAX );
 	world->contactSpeed = b2ClampFloat( pushSpeed, 0.0f, FLT_MAX );
 }
 
-void b2World_SetMaximumLinearSpeed( b2WorldId worldId, float maximumLinearSpeed )
+void b2World_GetContactTuning( b2WorldId worldId, float* hertz, float* dampingRatio, float* pushSpeed )
 {
-	B2_ASSERT( b2IsValidFloat( maximumLinearSpeed ) && maximumLinearSpeed > 0.0f );
+	b2World* world = b2GetWorldFromId( worldId );
+	*hertz = world->contactHertz;
+	*dampingRatio = world->contactDampingRatio;
+	*pushSpeed = world->contactSpeed;
+}
+
+void b2World_SetContactRecycleDistance( b2WorldId worldId, float recycleDistance )
+{
+	B2_CHECK_INPUT( b2IsValidFloat( recycleDistance ) );
 
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
@@ -1905,10 +2361,34 @@ void b2World_SetMaximumLinearSpeed( b2WorldId worldId, float maximumLinearSpeed 
 		return;
 	}
 
+	B2_REC( world, WorldSetContactRecycleDistance, worldId, recycleDistance );
+
+	world->contactRecycleDistance = b2ClampFloat( recycleDistance, 0.0f, FLT_MAX );
+}
+
+float b2World_GetContactRecycleDistance( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->contactRecycleDistance;
+}
+
+void b2World_SetMaxLinearSpeed( b2WorldId worldId, float maximumLinearSpeed )
+{
+	B2_CHECK_INPUT( b2IsValidFloat( maximumLinearSpeed ) && maximumLinearSpeed > 0.0f );
+
+	b2World* world = b2GetWorldFromId( worldId );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	B2_REC( world, WorldSetMaxLinearSpeed, worldId, maximumLinearSpeed );
+
 	world->maxLinearSpeed = maximumLinearSpeed;
 }
 
-float b2World_GetMaximumLinearSpeed( b2WorldId worldId )
+float b2World_GetMaxLinearSpeed( b2WorldId worldId )
 {
 	b2World* world = b2GetWorldFromId( worldId );
 	return world->maxLinearSpeed;
@@ -1937,15 +2417,33 @@ b2Counters b2World_GetCounters( b2WorldId worldId )
 	b2DynamicTree* kinematicTree = world->broadPhase.trees + b2_kinematicBody;
 	s.treeHeight = b2MaxInt( b2DynamicTree_GetHeight( dynamicTree ), b2DynamicTree_GetHeight( kinematicTree ) );
 
-	s.stackUsed = b2GetMaxArenaAllocation( &world->arena );
+	s.stackUsed = b2GetMaxStackAllocation( &world->stack );
 	s.byteCount = b2GetByteCount();
-	s.taskCount = world->taskCount;
+	s.taskCount = world->stepContext->taskCount;
+	s.enqueueCount = world->stepContext->enqueueCount;
 
+	s.recycledContactCount = 0;
+	for ( int i = 0; i < world->workerCount; ++i )
+	{
+		s.recycledContactCount += world->taskContexts.data[i].recycledContactCount;
+	}
+
+	s.awakeContactCount = 0;
 	for ( int i = 0; i < B2_GRAPH_COLOR_COUNT; ++i )
 	{
-		s.colorCounts[i] = world->constraintGraph.colors[i].contactSims.count + world->constraintGraph.colors[i].jointSims.count;
+		b2GraphColor* color = world->constraintGraph.colors + i;
+		s.colorCounts[i] = color->contactSims.count + color->jointSims.count;
+		s.awakeContactCount += color->contactSims.count;
 	}
+	s.awakeContactCount += world->solverSets.data[b2_awakeSet].contactSims.count;
+
 	return s;
+}
+
+b2Capacity b2World_GetMaxCapacity( b2WorldId worldId )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	return world->maxCapacity;
 }
 
 void b2World_SetUserData( b2WorldId worldId, void* userData )
@@ -1960,7 +2458,7 @@ void* b2World_GetUserData( b2WorldId worldId )
 	return world->userData;
 }
 
-void b2World_SetFrictionCallback( b2WorldId worldId, b2FrictionCallback* callback )
+void b2World_SetFrictionCallback( b2WorldId worldId, b2FrictionCallbackFcn* callback )
 {
 	b2World* world = b2GetWorldFromId( worldId );
 	if ( world->locked )
@@ -1968,32 +2466,95 @@ void b2World_SetFrictionCallback( b2WorldId worldId, b2FrictionCallback* callbac
 		return;
 	}
 
-	if ( callback != NULL )
+	world->frictionCallback = callback;
+}
+
+void b2World_SetRestitutionCallback( b2WorldId worldId, b2RestitutionCallbackFcn* callback )
+{
+	b2World* world = b2GetWorldFromId( worldId );
+	if ( world->locked )
 	{
-		world->frictionCallback = callback;
+		return;
 	}
-	else
+
+	world->restitutionCallback = callback;
+}
+
+void b2World_SetWorkerCount( b2WorldId worldId, int count )
+{
+	b2World* world = b2GetUnlockedWorldFromId( worldId );
+	if ( world == NULL )
 	{
-		world->frictionCallback = b2DefaultFrictionCallback;
+		return;
+	}
+
+	int clampedCount = b2ClampInt( count, 1, B2_MAX_WORKERS );
+
+	if ( clampedCount == world->workerCount )
+	{
+		return;
+	}
+
+	if ( world->enqueueTaskFcn == b2DefaultAddTaskFcn && clampedCount > 1 )
+	{
+		world->useScheduler = true;
+		world->enqueueTaskFcn = b2SchedulerEnqueueTask;
+		world->finishTaskFcn = b2SchedulerFinishTask;
+	}
+
+	b2DestroyWorkerContexts( world );
+	world->workerCount = clampedCount;
+	b2CreateWorkerContexts( world );
+
+	if ( world->scheduler != NULL )
+	{
+		// The scheduler will be recreated on the next world step.
+		b2DestroyScheduler( world->scheduler );
+		world->scheduler = NULL;
+		world->userTaskContext = NULL;
 	}
 }
 
-void b2World_SetRestitutionCallback( b2WorldId worldId, b2RestitutionCallback* callback )
+int b2World_GetWorkerCount( b2WorldId worldId )
 {
-	b2World* world = b2GetWorldFromId( worldId );
-	if ( world->locked )
+	b2World* world = b2GetUnlockedWorldFromId( worldId );
+	if ( world == NULL )
+	{
+		return 0;
+	}
+
+	return world->workerCount;
+}
+
+void b2World_StartRecording( b2WorldId worldId, b2Recording* recording )
+{
+	// Must be a step boundary, so refuse a locked world
+	b2World* world = b2GetUnlockedWorldFromId( worldId );
+
+	if ( world == NULL || recording == NULL || world->recording != NULL )
 	{
 		return;
 	}
 
-	if ( callback != NULL )
+	if ( world->preSolveFcn != NULL || world->preContinuousFcn != NULL || world->customFilterFcn != NULL )
 	{
-		world->restitutionCallback = callback;
+		printf( "b2World_StartRecording: preSolve and custom filtering are not supported when "
+				"recording\n" );
+		return;
 	}
-	else
+
+	b2StartRecordingIntoBuffer( world, recording );
+}
+
+void b2World_StopRecording( b2WorldId worldId )
+{
+	b2World* world = b2GetUnlockedWorldFromId( worldId );
+	if ( world == NULL )
 	{
-		world->restitutionCallback = b2DefaultRestitutionCallback;
+		return;
 	}
+
+	b2StopRecordingInternal( world );
 }
 
 void b2World_DumpMemoryStats( b2WorldId worldId )
@@ -2006,38 +2567,111 @@ void b2World_DumpMemoryStats( b2WorldId worldId )
 
 	b2World* world = b2GetWorldFromId( worldId );
 
+	int total = 0;
+
 	// id pools
+	int bodyIdBytes = b2GetIdBytes( &world->bodyIdPool );
+	int solverSetIdBytes = b2GetIdBytes( &world->solverSetIdPool );
+	int jointIdBytes = b2GetIdBytes( &world->jointIdPool );
+	int contactIdBytes = b2GetIdBytes( &world->contactIdPool );
+	int islandIdBytes = b2GetIdBytes( &world->islandIdPool );
+	int shapeIdBytes = b2GetIdBytes( &world->shapeIdPool );
+	int chainIdBytes = b2GetIdBytes( &world->chainIdPool );
+	total +=
+		bodyIdBytes + solverSetIdBytes + jointIdBytes + contactIdBytes + islandIdBytes + shapeIdBytes + chainIdBytes;
+
 	fprintf( file, "id pools\n" );
-	fprintf( file, "body ids: %d\n", b2GetIdBytes( &world->bodyIdPool ) );
-	fprintf( file, "solver set ids: %d\n", b2GetIdBytes( &world->solverSetIdPool ) );
-	fprintf( file, "joint ids: %d\n", b2GetIdBytes( &world->jointIdPool ) );
-	fprintf( file, "contact ids: %d\n", b2GetIdBytes( &world->contactIdPool ) );
-	fprintf( file, "island ids: %d\n", b2GetIdBytes( &world->islandIdPool ) );
-	fprintf( file, "shape ids: %d\n", b2GetIdBytes( &world->shapeIdPool ) );
-	fprintf( file, "chain ids: %d\n", b2GetIdBytes( &world->chainIdPool ) );
+	fprintf( file, "body ids: %d\n", bodyIdBytes );
+	fprintf( file, "solver set ids: %d\n", solverSetIdBytes );
+	fprintf( file, "joint ids: %d\n", jointIdBytes );
+	fprintf( file, "contact ids: %d\n", contactIdBytes );
+	fprintf( file, "island ids: %d\n", islandIdBytes );
+	fprintf( file, "shape ids: %d\n", shapeIdBytes );
+	fprintf( file, "chain ids: %d\n", chainIdBytes );
 	fprintf( file, "\n" );
 
+	// Islands own per-island body/contact/joint link arrays
+	int islandLinkBytes = 0;
+	for ( int i = 0; i < world->islands.count; ++i )
+	{
+		b2Island* island = world->islands.data + i;
+		islandLinkBytes += b2Array_ByteCount( island->bodies );
+		islandLinkBytes += b2Array_ByteCount( island->contacts );
+		islandLinkBytes += b2Array_ByteCount( island->joints );
+	}
+
 	// world arrays
+	int bodyArrayBytes = b2Array_ByteCount( world->bodies );
+	int solverSetArrayBytes = b2Array_ByteCount( world->solverSets );
+	int jointArrayBytes = b2Array_ByteCount( world->joints );
+	int contactArrayBytes = b2Array_ByteCount( world->contacts );
+	int islandArrayBytes = b2Array_ByteCount( world->islands );
+	int shapeArrayBytes = b2Array_ByteCount( world->shapes ) + b2Array_ByteCount( world->fatAABBs );
+	int chainArrayBytes = b2Array_ByteCount( world->chainShapes );
+	int sensorArrayBytes = b2Array_ByteCount( world->sensors );
+	total += bodyArrayBytes + solverSetArrayBytes + jointArrayBytes + contactArrayBytes + islandArrayBytes +
+			 islandLinkBytes + shapeArrayBytes + chainArrayBytes + sensorArrayBytes;
+
 	fprintf( file, "world arrays\n" );
-	fprintf( file, "bodies: %d\n", b2BodyArray_ByteCount( &world->bodies ) );
-	fprintf( file, "solver sets: %d\n", b2SolverSetArray_ByteCount( &world->solverSets ) );
-	fprintf( file, "joints: %d\n", b2JointArray_ByteCount( &world->joints ) );
-	fprintf( file, "contacts: %d\n", b2ContactArray_ByteCount( &world->contacts ) );
-	fprintf( file, "islands: %d\n", b2IslandArray_ByteCount( &world->islands ) );
-	fprintf( file, "shapes: %d\n", b2ShapeArray_ByteCount( &world->shapes ) );
-	fprintf( file, "chains: %d\n", b2ChainShapeArray_ByteCount( &world->chainShapes ) );
+	fprintf( file, "bodies: %d\n", bodyArrayBytes );
+	fprintf( file, "solver sets: %d\n", solverSetArrayBytes );
+	fprintf( file, "joints: %d\n", jointArrayBytes );
+	fprintf( file, "contacts: %d\n", contactArrayBytes );
+	fprintf( file, "islands: %d\n", islandArrayBytes );
+	fprintf( file, "island links: %d\n", islandLinkBytes );
+	fprintf( file, "shapes: %d\n", shapeArrayBytes );
+	fprintf( file, "chains: %d\n", chainArrayBytes );
+	fprintf( file, "sensors: %d\n", sensorArrayBytes );
+	fprintf( file, "\n" );
+
+	// Chain shapes own index and surface material arrays
+	int chainDataBytes = 0;
+	for ( int i = 0; i < world->chainShapes.count; ++i )
+	{
+		b2ChainShape* chain = world->chainShapes.data + i;
+		if ( chain->id == B2_NULL_INDEX )
+		{
+			continue;
+		}
+
+		chainDataBytes += chain->segmentCount * (int)sizeof( int );
+	}
+
+	// Sensors own overlap tracking arrays. The sensor array is dense.
+	int sensorOverlapBytes = 0;
+	for ( int i = 0; i < world->sensors.count; ++i )
+	{
+		b2Sensor* sensor = world->sensors.data + i;
+		sensorOverlapBytes += b2Array_ByteCount( sensor->hits );
+		sensorOverlapBytes += b2Array_ByteCount( sensor->overlaps1 );
+		sensorOverlapBytes += b2Array_ByteCount( sensor->overlaps2 );
+	}
+	total += chainDataBytes + sensorOverlapBytes;
+
+	fprintf( file, "owned arrays\n" );
+	fprintf( file, "chain data: %d\n", chainDataBytes );
+	fprintf( file, "sensor overlaps: %d\n", sensorOverlapBytes );
 	fprintf( file, "\n" );
 
 	// broad-phase
-	fprintf( file, "broad-phase\n" );
-	fprintf( file, "static tree: %d\n", b2DynamicTree_GetByteCount( world->broadPhase.trees + b2_staticBody ) );
-	fprintf( file, "kinematic tree: %d\n", b2DynamicTree_GetByteCount( world->broadPhase.trees + b2_kinematicBody ) );
-	fprintf( file, "dynamic tree: %d\n", b2DynamicTree_GetByteCount( world->broadPhase.trees + b2_dynamicBody ) );
-	b2HashSet* moveSet = &world->broadPhase.moveSet;
-	fprintf( file, "moveSet: %d (%d, %d)\n", b2GetHashSetBytes( moveSet ), moveSet->count, moveSet->capacity );
-	fprintf( file, "moveArray: %d\n", b2IntArray_ByteCount( &world->broadPhase.moveArray ) );
+	int staticTreeBytes = (int)b2DynamicTree_GetByteCount( world->broadPhase.trees + b2_staticBody );
+	int kinematicTreeBytes = (int)b2DynamicTree_GetByteCount( world->broadPhase.trees + b2_kinematicBody );
+	int dynamicTreeBytes = (int)b2DynamicTree_GetByteCount( world->broadPhase.trees + b2_dynamicBody );
 	b2HashSet* pairSet = &world->broadPhase.pairSet;
-	fprintf( file, "pairSet: %d (%d, %d)\n", b2GetHashSetBytes( pairSet ), pairSet->count, pairSet->capacity );
+	int pairSetBytes = b2GetHashSetBytes( pairSet );
+	total += staticTreeBytes + kinematicTreeBytes + dynamicTreeBytes + pairSetBytes;
+
+	fprintf( file, "broad-phase\n" );
+	fprintf( file, "static tree: %d\n", staticTreeBytes );
+	fprintf( file, "kinematic tree: %d\n", kinematicTreeBytes );
+	fprintf( file, "dynamic tree: %d\n", dynamicTreeBytes );
+	fprintf( file, "pairSet: %d (%u, %u)\n", pairSetBytes, pairSet->count, pairSet->capacity );
+	fprintf( file, "\n" );
+
+	int stepContextBytes = (int)sizeof( b2StepContext );
+	total += stepContextBytes;
+
+	fprintf( file, "step context: %d\n", stepContextBytes );
 	fprintf( file, "\n" );
 
 	// solver sets
@@ -2062,12 +2696,19 @@ void b2World_DumpMemoryStats( b2WorldId worldId )
 		islandSimCapacity += set->islandSims.capacity;
 	}
 
+	int setBodySimBytes = bodySimCapacity * (int)sizeof( b2BodySim );
+	int setBodyStateBytes = bodyStateCapacity * (int)sizeof( b2BodyState );
+	int setJointSimBytes = jointSimCapacity * (int)sizeof( b2JointSim );
+	int setContactSimBytes = contactSimCapacity * (int)sizeof( b2ContactSim );
+	int setIslandSimBytes = islandSimCapacity * (int)sizeof( b2IslandSim );
+	total += setBodySimBytes + setBodyStateBytes + setJointSimBytes + setContactSimBytes + setIslandSimBytes;
+
 	fprintf( file, "solver sets\n" );
-	fprintf( file, "body sim: %d\n", bodySimCapacity * (int)sizeof( b2BodySim ) );
-	fprintf( file, "body state: %d\n", bodyStateCapacity * (int)sizeof( b2BodyState ) );
-	fprintf( file, "joint sim: %d\n", jointSimCapacity * (int)sizeof( b2JointSim ) );
-	fprintf( file, "contact sim: %d\n", contactSimCapacity * (int)sizeof( b2ContactSim ) );
-	fprintf( file, "island sim: %d\n", islandSimCapacity * (int)sizeof( islandSimCapacity ) );
+	fprintf( file, "body sim: %d\n", setBodySimBytes );
+	fprintf( file, "body state: %d\n", setBodyStateBytes );
+	fprintf( file, "joint sim: %d\n", setJointSimBytes );
+	fprintf( file, "contact sim: %d\n", setContactSimBytes );
+	fprintf( file, "island sim: %d\n", setIslandSimBytes );
 	fprintf( file, "\n" );
 
 	// constraint graph
@@ -2082,17 +2723,73 @@ void b2World_DumpMemoryStats( b2WorldId worldId )
 		jointSimCapacity += c->jointSims.capacity;
 	}
 
+	int graphJointSimBytes = jointSimCapacity * (int)sizeof( b2JointSim );
+	int graphContactSimBytes = contactSimCapacity * (int)sizeof( b2ContactSim );
+	total += bodyBitSetBytes + graphJointSimBytes + graphContactSimBytes;
+
 	fprintf( file, "constraint graph\n" );
 	fprintf( file, "body bit sets: %d\n", bodyBitSetBytes );
-	fprintf( file, "joint sim: %d\n", jointSimCapacity * (int)sizeof( b2JointSim ) );
-	fprintf( file, "contact sim: %d\n", contactSimCapacity * (int)sizeof( b2ContactSim ) );
+	fprintf( file, "joint sim: %d\n", graphJointSimBytes );
+	fprintf( file, "contact sim: %d\n", graphContactSimBytes );
 	fprintf( file, "\n" );
 
-	// stack allocator
-	fprintf( file, "stack allocator: %d\n\n", world->arena.capacity );
+	// Per worker task storage and its bit sets
+	int taskContextBytes = b2Array_ByteCount( world->taskContexts );
+	for ( int i = 0; i < world->taskContexts.count; ++i )
+	{
+		b2TaskContext* taskContext = world->taskContexts.data + i;
+		taskContextBytes += b2Array_ByteCount( taskContext->sensorHits );
+		taskContextBytes += b2Array_ByteCount( taskContext->pairKeys );
+		taskContextBytes += b2GetBitSetBytes( &taskContext->contactStateBitSet );
+		taskContextBytes += b2GetBitSetBytes( &taskContext->hitEventBitSet );
+		taskContextBytes += b2GetBitSetBytes( &taskContext->jointStateBitSet );
+		taskContextBytes += b2GetBitSetBytes( &taskContext->enlargedSimBitSet );
+		taskContextBytes += b2GetBitSetBytes( &taskContext->awakeIslandBitSet );
+	}
 
-	// chain shapes
-	// todo
+	int sensorTaskContextBytes = b2Array_ByteCount( world->sensorTaskContexts );
+	for ( int i = 0; i < world->sensorTaskContexts.count; ++i )
+	{
+		b2SensorTaskContext* taskContext = world->sensorTaskContexts.data + i;
+		sensorTaskContextBytes += b2GetBitSetBytes( &taskContext->eventBits );
+	}
+	total += taskContextBytes + sensorTaskContextBytes;
+
+	fprintf( file, "task contexts\n" );
+	fprintf( file, "worker: %d\n", taskContextBytes );
+	fprintf( file, "sensor: %d\n", sensorTaskContextBytes );
+	fprintf( file, "\n" );
+
+	// Double buffered event arrays
+	int eventBytes = 0;
+	eventBytes += b2Array_ByteCount( world->bodyMoveEvents );
+	eventBytes += b2Array_ByteCount( world->sensorBeginEvents );
+	eventBytes += b2Array_ByteCount( world->contactBeginEvents );
+	eventBytes += b2Array_ByteCount( world->sensorEndEvents[0] );
+	eventBytes += b2Array_ByteCount( world->sensorEndEvents[1] );
+	eventBytes += b2Array_ByteCount( world->contactEndEvents[0] );
+	eventBytes += b2Array_ByteCount( world->contactEndEvents[1] );
+	eventBytes += b2Array_ByteCount( world->contactHitEvents );
+	eventBytes += b2Array_ByteCount( world->jointEvents );
+	total += eventBytes;
+
+	fprintf( file, "events: %d\n\n", eventBytes );
+
+	// Debug draw bit sets
+	int debugBytes = 0;
+	debugBytes += b2GetBitSetBytes( &world->debugBodySet );
+	debugBytes += b2GetBitSetBytes( &world->debugJointSet );
+	debugBytes += b2GetBitSetBytes( &world->debugContactSet );
+	debugBytes += b2GetBitSetBytes( &world->debugIslandSet );
+	total += debugBytes;
+
+	fprintf( file, "debug draw: %d\n\n", debugBytes );
+
+	// stack allocator
+	total += world->stack.capacity;
+	fprintf( file, "stack allocator: %d\n\n", world->stack.capacity );
+
+	fprintf( file, "total: %d\n", total );
 
 	fclose( file );
 }
@@ -2100,7 +2797,7 @@ void b2World_DumpMemoryStats( b2WorldId worldId )
 typedef struct WorldQueryContext
 {
 	b2World* world;
-	b2OverlapResultFcn* fcn;
+	b2OverlapResultCallbackFcn* fcn;
 	b2QueryFilter filter;
 	void* userContext;
 } WorldQueryContext;
@@ -2114,7 +2811,7 @@ static bool TreeQueryCallback( int proxyId, uint64_t userData, void* context )
 	WorldQueryContext* worldContext = context;
 	b2World* world = worldContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
 	if ( b2ShouldQueryCollide( shape->filter, worldContext->filter ) == false )
 	{
@@ -2126,7 +2823,8 @@ static bool TreeQueryCallback( int proxyId, uint64_t userData, void* context )
 	return result;
 }
 
-b2TreeStats b2World_OverlapAABB( b2WorldId worldId, b2AABB aabb, b2QueryFilter filter, b2OverlapResultFcn* fcn, void* context )
+b2TreeStats b2World_OverlapAABB( b2WorldId worldId, b2Pos origin, b2AABB aabb, b2QueryFilter filter,
+								 b2OverlapResultCallbackFcn* fcn, void* context )
 {
 	b2TreeStats treeStats = { 0 };
 
@@ -2137,17 +2835,42 @@ b2TreeStats b2World_OverlapAABB( b2WorldId worldId, b2AABB aabb, b2QueryFilter f
 		return treeStats;
 	}
 
+	B2_ASSERT( b2IsValidPos( origin ) );
 	B2_ASSERT( b2IsValidAABB( aabb ) );
+
+	b2RecQueryWriter recWriter = { 0 };
+	if ( world->recording != NULL )
+	{
+		b2RecQueryBegin( &recWriter, context );
+		recWriter.userFcn.overlapFcn = fcn;
+		b2RecW_WORLDID( &recWriter.buf, worldId );
+		b2RecW_POSITION( &recWriter.buf, origin );
+		b2RecW_AABB( &recWriter.buf, aabb );
+		b2RecW_QUERYFILTER( &recWriter.buf, filter );
+		recWriter.countOffset = b2RecReserveU32( &recWriter.buf );
+		fcn = b2RecOverlapTrampoline;
+		context = &recWriter;
+	}
+
+	// Lift to a world float box with outward rounding so the conservative tree test never misses
+	b2AABB worldBox = b2OffsetAABB( aabb, origin );
 
 	WorldQueryContext worldContext = { world, fcn, filter, context };
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2TreeStats treeResult =
-			b2DynamicTree_Query( world->broadPhase.trees + i, aabb, filter.maskBits, TreeQueryCallback, &worldContext );
+		b2TreeStats treeResult = b2DynamicTree_OverlapAABB( world->broadPhase.trees + i, worldBox, filter.maskBits,
+															TreeQueryCallback, &worldContext );
 
 		treeStats.nodeVisits += treeResult.nodeVisits;
 		treeStats.leafVisits += treeResult.leafVisits;
+	}
+
+	if ( world->recording != NULL )
+	{
+		b2RecPatchU32( &recWriter.buf, recWriter.countOffset, recWriter.hitCount );
+		b2RecW_TREESTATS( &recWriter.buf, treeStats );
+		b2RecQueryCommit( world->recording, 0xE0, &recWriter );
 	}
 
 	return treeStats;
@@ -2156,9 +2879,10 @@ b2TreeStats b2World_OverlapAABB( b2WorldId worldId, b2AABB aabb, b2QueryFilter f
 typedef struct WorldOverlapContext
 {
 	b2World* world;
-	b2OverlapResultFcn* fcn;
+	b2OverlapResultCallbackFcn* fcn;
 	b2QueryFilter filter;
 	const b2ShapeProxy* proxy;
+	b2Pos origin;
 	void* userContext;
 } WorldOverlapContext;
 
@@ -2171,25 +2895,26 @@ static bool TreeOverlapCallback( int proxyId, uint64_t userData, void* context )
 	WorldOverlapContext* worldContext = context;
 	b2World* world = worldContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
 	if ( b2ShouldQueryCollide( shape->filter, worldContext->filter ) == false )
 	{
 		return true;
 	}
 
-	b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
-	b2Transform transform = b2GetBodyTransformQuick( world, body );
+	// Re-center on the query origin so the distance test stays in float precision far from the
+	// world origin
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2Transform transform = b2ToRelativeTransform( b2GetBodyTransformQuick( world, body ), worldContext->origin );
 
 	b2DistanceInput input;
 	input.proxyA = *worldContext->proxy;
 	input.proxyB = b2MakeShapeDistanceProxy( shape );
-	input.transformA = b2Transform_identity;
-	input.transformB = transform;
+	input.transform = transform;
 	input.useRadii = true;
 
 	b2SimplexCache cache = { 0 };
-	b2DistanceOutput output = b2ShapeDistance( &input, &cache, NULL, 0 );
+	b2DistanceOutput output = b2ComputeShapeDistance( &input, &cache, NULL, 0 );
 
 	float tolerance = 0.1f * B2_LINEAR_SLOP;
 	if ( output.distance > tolerance )
@@ -2202,8 +2927,8 @@ static bool TreeOverlapCallback( int proxyId, uint64_t userData, void* context )
 	return result;
 }
 
-b2TreeStats b2World_OverlapShape( b2WorldId worldId, const b2ShapeProxy* proxy, b2QueryFilter filter, b2OverlapResultFcn* fcn,
-								  void* context )
+b2TreeStats b2World_OverlapShape( b2WorldId worldId, b2Pos origin, const b2ShapeProxy* proxy, b2QueryFilter filter,
+								  b2OverlapResultCallbackFcn* fcn, void* context )
 {
 	b2TreeStats treeStats = { 0 };
 
@@ -2214,18 +2939,42 @@ b2TreeStats b2World_OverlapShape( b2WorldId worldId, const b2ShapeProxy* proxy, 
 		return treeStats;
 	}
 
-	b2AABB aabb = b2MakeAABB( proxy->points, proxy->count, proxy->radius );
+	B2_ASSERT( b2IsValidPos( origin ) );
+
+	b2RecQueryWriter recWriter = { 0 };
+	if ( world->recording != NULL )
+	{
+		b2RecQueryBegin( &recWriter, context );
+		recWriter.userFcn.overlapFcn = fcn;
+		b2RecW_WORLDID( &recWriter.buf, worldId );
+		b2RecW_POSITION( &recWriter.buf, origin );
+		b2RecW_SHAPEPROXY( &recWriter.buf, *proxy );
+		b2RecW_QUERYFILTER( &recWriter.buf, filter );
+		recWriter.countOffset = b2RecReserveU32( &recWriter.buf );
+		fcn = b2RecOverlapTrampoline;
+		context = &recWriter;
+	}
+
+	// Relative box lifted to world float with outward rounding, conservative for the tree
+	b2AABB aabb = b2OffsetAABB( b2MakeAABB( proxy->points, proxy->count, proxy->radius ), origin );
 	WorldOverlapContext worldContext = {
-		world, fcn, filter, proxy, context,
+		world, fcn, filter, proxy, origin, context,
 	};
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2TreeStats treeResult =
-			b2DynamicTree_Query( world->broadPhase.trees + i, aabb, filter.maskBits, TreeOverlapCallback, &worldContext );
+		b2TreeStats treeResult = b2DynamicTree_OverlapAABB( world->broadPhase.trees + i, aabb, filter.maskBits,
+															TreeOverlapCallback, &worldContext );
 
 		treeStats.nodeVisits += treeResult.nodeVisits;
 		treeStats.leafVisits += treeResult.leafVisits;
+	}
+
+	if ( world->recording != NULL )
+	{
+		b2RecPatchU32( &recWriter.buf, recWriter.countOffset, recWriter.hitCount );
+		b2RecW_TREESTATS( &recWriter.buf, treeStats );
+		b2RecQueryCommit( world->recording, 0xE1, &recWriter );
 	}
 
 	return treeStats;
@@ -2234,9 +2983,10 @@ b2TreeStats b2World_OverlapShape( b2WorldId worldId, const b2ShapeProxy* proxy, 
 typedef struct WorldRayCastContext
 {
 	b2World* world;
-	b2CastResultFcn* fcn;
+	b2CastResultCallbackFcn* fcn;
 	b2QueryFilter filter;
 	float fraction;
+	b2Pos origin;
 	void* userContext;
 } WorldRayCastContext;
 
@@ -2249,21 +2999,26 @@ static float RayCastCallback( const b2RayCastInput* input, int proxyId, uint64_t
 	WorldRayCastContext* worldContext = context;
 	b2World* world = worldContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
 	if ( b2ShouldQueryCollide( shape->filter, worldContext->filter ) == false )
 	{
 		return input->maxFraction;
 	}
 
-	b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
-	b2Transform transform = b2GetBodyTransformQuick( world, body );
-	b2CastOutput output = b2RayCastShape( input, shape, transform );
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2WorldTransform bodyTransform = b2GetBodyTransformQuick( world, body );
+	b2Transform transform = b2ToRelativeTransform( bodyTransform, worldContext->origin );
+
+	b2RayCastInput localInput = *input;
+	localInput.origin = b2Vec2_zero;
+	b2CastOutput output = b2RayCastShape( &localInput, shape, transform );
 
 	if ( output.hit )
 	{
 		b2ShapeId id = { shapeId + 1, world->worldId, shape->generation };
-		float fraction = worldContext->fcn( id, output.point, output.normal, output.fraction, worldContext->userContext );
+		b2Pos point = b2OffsetPos( worldContext->origin, output.point );
+		float fraction = worldContext->fcn( id, point, output.normal, output.fraction, worldContext->userContext );
 
 		// The user may return -1 to skip this shape
 		if ( 0.0f <= fraction && fraction <= 1.0f )
@@ -2277,8 +3032,8 @@ static float RayCastCallback( const b2RayCastInput* input, int proxyId, uint64_t
 	return input->maxFraction;
 }
 
-b2TreeStats b2World_CastRay( b2WorldId worldId, b2Vec2 origin, b2Vec2 translation, b2QueryFilter filter, b2CastResultFcn* fcn,
-							 void* context )
+b2TreeStats b2World_CastRay( b2WorldId worldId, b2Pos origin, b2Vec2 translation, b2QueryFilter filter,
+							 b2CastResultCallbackFcn* fcn, void* context )
 {
 	b2TreeStats treeStats = { 0 };
 
@@ -2289,33 +3044,57 @@ b2TreeStats b2World_CastRay( b2WorldId worldId, b2Vec2 origin, b2Vec2 translatio
 		return treeStats;
 	}
 
-	B2_ASSERT( b2IsValidVec2( origin ) );
+	B2_ASSERT( b2IsValidPos( origin ) );
 	B2_ASSERT( b2IsValidVec2( translation ) );
 
-	b2RayCastInput input = { origin, translation, 1.0f };
+	b2RecQueryWriter recWriter = { 0 };
+	if ( world->recording != NULL )
+	{
+		b2RecQueryBegin( &recWriter, context );
+		recWriter.userFcn.castFcn = fcn;
+		b2RecW_WORLDID( &recWriter.buf, worldId );
+		b2RecW_POSITION( &recWriter.buf, origin );
+		b2RecW_VEC2( &recWriter.buf, translation );
+		b2RecW_QUERYFILTER( &recWriter.buf, filter );
+		recWriter.countOffset = b2RecReserveU32( &recWriter.buf );
+		fcn = b2RecCastTrampoline;
+		context = &recWriter;
+	}
 
-	WorldRayCastContext worldContext = { world, fcn, filter, 1.0f, context };
+	// Tree traversal sees the origin truncated to float, displacing the ray by up to one
+	// coordinate ULP, a graze sized miss tolerance at extreme range. Per-shape casts
+	// re-difference against the full precision origin carried on the context.
+	b2RayCastInput input = { b2ToVec2( origin ), translation, 1.0f };
+
+	WorldRayCastContext worldContext = { world, fcn, filter, 1.0f, origin, context };
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2TreeStats treeResult =
-			b2DynamicTree_RayCast( world->broadPhase.trees + i, &input, filter.maskBits, RayCastCallback, &worldContext );
+		b2TreeStats treeResult = b2DynamicTree_CastRay( world->broadPhase.trees + i, &input, filter.maskBits,
+														RayCastCallback, &worldContext );
 		treeStats.nodeVisits += treeResult.nodeVisits;
 		treeStats.leafVisits += treeResult.leafVisits;
 
 		if ( worldContext.fraction == 0.0f )
 		{
-			return treeStats;
+			break;
 		}
 
 		input.maxFraction = worldContext.fraction;
+	}
+
+	if ( world->recording != NULL )
+	{
+		b2RecPatchU32( &recWriter.buf, recWriter.countOffset, recWriter.hitCount );
+		b2RecW_TREESTATS( &recWriter.buf, treeStats );
+		b2RecQueryCommit( world->recording, 0xE2, &recWriter );
 	}
 
 	return treeStats;
 }
 
 // This callback finds the closest hit. This is the most common callback used in games.
-static float b2RayCastClosestFcn( b2ShapeId shapeId, b2Vec2 point, b2Vec2 normal, float fraction, void* context )
+static float b2RayCastClosestFcn( b2ShapeId shapeId, b2Pos point, b2Vec2 normal, float fraction, void* context )
 {
 	// Ignore initial overlap
 	if ( fraction == 0.0f )
@@ -2332,7 +3111,7 @@ static float b2RayCastClosestFcn( b2ShapeId shapeId, b2Vec2 point, b2Vec2 normal
 	return fraction;
 }
 
-b2RayResult b2World_CastRayClosest( b2WorldId worldId, b2Vec2 origin, b2Vec2 translation, b2QueryFilter filter )
+b2RayResult b2World_CastRayClosest( b2WorldId worldId, b2Pos origin, b2Vec2 translation, b2QueryFilter filter )
 {
 	b2RayResult result = { 0 };
 
@@ -2343,55 +3122,87 @@ b2RayResult b2World_CastRayClosest( b2WorldId worldId, b2Vec2 origin, b2Vec2 tra
 		return result;
 	}
 
-	B2_ASSERT( b2IsValidVec2( origin ) );
+	B2_ASSERT( b2IsValidPos( origin ) );
 	B2_ASSERT( b2IsValidVec2( translation ) );
 
-	b2RayCastInput input = { origin, translation, 1.0f };
-	WorldRayCastContext worldContext = { world, b2RayCastClosestFcn, filter, 1.0f, &result };
+	b2RayCastInput input = { b2ToVec2( origin ), translation, 1.0f };
+	WorldRayCastContext worldContext = { world, b2RayCastClosestFcn, filter, 1.0f, origin, &result };
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2TreeStats treeResult =
-			b2DynamicTree_RayCast( world->broadPhase.trees + i, &input, filter.maskBits, RayCastCallback, &worldContext );
+		b2TreeStats treeResult = b2DynamicTree_CastRay( world->broadPhase.trees + i, &input, filter.maskBits,
+														RayCastCallback, &worldContext );
 		result.nodeVisits += treeResult.nodeVisits;
 		result.leafVisits += treeResult.leafVisits;
 
 		if ( worldContext.fraction == 0.0f )
 		{
-			return result;
+			break;
 		}
 
 		input.maxFraction = worldContext.fraction;
 	}
 
+	if ( world->recording != NULL )
+	{
+		b2RecBuffer recBuf = { 0 };
+		b2RecW_WORLDID( &recBuf, worldId );
+		b2RecW_POSITION( &recBuf, origin );
+		b2RecW_VEC2( &recBuf, translation );
+		b2RecW_QUERYFILTER( &recBuf, filter );
+		b2RecW_RAYRESULT( &recBuf, result );
+		b2RecCommitRecord( world->recording, 0xE5, recBuf.data, recBuf.size );
+		b2RecBufFree( &recBuf );
+	}
+
 	return result;
 }
 
-static float ShapeCastCallback( const b2ShapeCastInput* input, int proxyId, uint64_t userData, void* context )
+typedef struct WorldShapeCastContext
+{
+	b2World* world;
+	b2CastResultCallbackFcn* fcn;
+	b2QueryFilter filter;
+	float fraction;
+	b2Pos origin;
+	// origin relative input
+	b2ShapeCastInput input;
+	void* userContext;
+} WorldShapeCastContext;
+
+static float ShapeCastCallback( const b2BoxCastInput* input, int proxyId, uint64_t userData, void* context )
 {
 	B2_UNUSED( proxyId );
 
 	int shapeId = (int)userData;
 
-	WorldRayCastContext* worldContext = context;
+	WorldShapeCastContext* worldContext = context;
 	b2World* world = worldContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
 	if ( b2ShouldQueryCollide( shape->filter, worldContext->filter ) == false )
 	{
 		return input->maxFraction;
 	}
 
-	b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
-	b2Transform transform = b2GetBodyTransformQuick( world, body );
+	// Rebuild from the origin relative input, taking only the advancing fraction from the tree.
+	// The tree input is world float and would lose the cast far from the origin.
+	b2ShapeCastInput localInput = worldContext->input;
+	localInput.maxFraction = input->maxFraction;
 
-	b2CastOutput output = b2ShapeCastShape( input, shape, transform );
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2WorldTransform transform = b2GetBodyTransformQuick( world, body );
+	b2Transform localTransform = b2ToRelativeTransform( transform, worldContext->origin );
+
+	b2CastOutput output = b2ShapeCastShape( &localInput, shape, localTransform );
 
 	if ( output.hit )
 	{
 		b2ShapeId id = { shapeId + 1, world->worldId, shape->generation };
-		float fraction = worldContext->fcn( id, output.point, output.normal, output.fraction, worldContext->userContext );
+
+		b2Pos point = b2OffsetPos( worldContext->origin, output.point );
+		float fraction = worldContext->fcn( id, point, output.normal, output.fraction, worldContext->userContext );
 
 		// The user may return -1 to skip this shape
 		if ( 0.0f <= fraction && fraction <= 1.0f )
@@ -2405,8 +3216,8 @@ static float ShapeCastCallback( const b2ShapeCastInput* input, int proxyId, uint
 	return input->maxFraction;
 }
 
-b2TreeStats b2World_CastShape( b2WorldId worldId, const b2ShapeProxy* proxy, b2Vec2 translation, b2QueryFilter filter,
-							   b2CastResultFcn* fcn, void* context )
+b2TreeStats b2World_CastShape( b2WorldId worldId, b2Pos origin, const b2ShapeProxy* proxy, b2Vec2 translation,
+							   b2QueryFilter filter, b2CastResultCallbackFcn* fcn, void* context )
 {
 	b2TreeStats treeStats = { 0 };
 
@@ -2417,50 +3228,76 @@ b2TreeStats b2World_CastShape( b2WorldId worldId, const b2ShapeProxy* proxy, b2V
 		return treeStats;
 	}
 
+	B2_ASSERT( b2IsValidPos( origin ) );
 	B2_ASSERT( b2IsValidVec2( translation ) );
 
-	b2ShapeCastInput input = { 0 };
-	input.proxy = *proxy;
-	input.translation = translation;
-	input.maxFraction = 1.0f;
+	b2RecQueryWriter recWriter = { 0 };
+	if ( world->recording != NULL )
+	{
+		b2RecQueryBegin( &recWriter, context );
+		recWriter.userFcn.castFcn = fcn;
+		b2RecW_WORLDID( &recWriter.buf, worldId );
+		b2RecW_POSITION( &recWriter.buf, origin );
+		b2RecW_SHAPEPROXY( &recWriter.buf, *proxy );
+		b2RecW_VEC2( &recWriter.buf, translation );
+		b2RecW_QUERYFILTER( &recWriter.buf, filter );
+		recWriter.countOffset = b2RecReserveU32( &recWriter.buf );
+		fcn = b2RecCastTrampoline;
+		context = &recWriter;
+	}
 
-	WorldRayCastContext worldContext = { world, fcn, filter, 1.0f, context };
+	WorldShapeCastContext worldContext = { 0 };
+	worldContext.world = world;
+	worldContext.fcn = fcn;
+	worldContext.filter = filter;
+	worldContext.fraction = 1.0f;
+	worldContext.origin = origin;
+	worldContext.input.proxy = *proxy;
+	worldContext.input.translation = translation;
+	worldContext.input.maxFraction = 1.0f;
+	worldContext.userContext = context;
+
+	// Create a conservative world space box from the proxy and origin.
+	b2AABB localBox = b2MakeAABB( proxy->points, proxy->count, proxy->radius );
+	b2AABB box = b2OffsetAABB( localBox, origin );
+	b2BoxCastInput treeInput = { box, translation, 1.0f };
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2TreeStats treeResult =
-			b2DynamicTree_ShapeCast( world->broadPhase.trees + i, &input, filter.maskBits, ShapeCastCallback, &worldContext );
+		b2TreeStats treeResult = b2DynamicTree_CastBox( world->broadPhase.trees + i, &treeInput, filter.maskBits,
+														ShapeCastCallback, &worldContext );
 		treeStats.nodeVisits += treeResult.nodeVisits;
 		treeStats.leafVisits += treeResult.leafVisits;
 
 		if ( worldContext.fraction == 0.0f )
 		{
-			return treeStats;
+			break;
 		}
 
-		input.maxFraction = worldContext.fraction;
+		treeInput.maxFraction = worldContext.fraction;
+	}
+
+	if ( world->recording != NULL )
+	{
+		b2RecPatchU32( &recWriter.buf, recWriter.countOffset, recWriter.hitCount );
+		b2RecW_TREESTATS( &recWriter.buf, treeStats );
+		b2RecQueryCommit( world->recording, 0xE3, &recWriter );
 	}
 
 	return treeStats;
 }
-
-typedef struct b2MoverContext
-{
-	b2World* world;
-	b2QueryFilter filter;
-	b2ShapeProxy proxy;
-	b2Transform transform;
-	void* userContext;
-} b2CharacterCallbackContext;
 
 typedef struct WorldMoverCastContext
 {
 	b2World* world;
 	b2QueryFilter filter;
 	float fraction;
+	b2Pos origin;
+	// origin relative input
+	b2ShapeCastInput input;
 } WorldMoverCastContext;
 
-static float MoverCastCallback( const b2ShapeCastInput* input, int proxyId, uint64_t userData, void* context )
+static float MoverCastCallback( const b2BoxCastInput* input, int proxyId, uint64_t userData, void* context )
 {
 	B2_UNUSED( proxyId );
 
@@ -2468,17 +3305,22 @@ static float MoverCastCallback( const b2ShapeCastInput* input, int proxyId, uint
 	WorldMoverCastContext* worldContext = context;
 	b2World* world = worldContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
 	if ( b2ShouldQueryCollide( shape->filter, worldContext->filter ) == false )
 	{
 		return worldContext->fraction;
 	}
 
-	b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
-	b2Transform transform = b2GetBodyTransformQuick( world, body );
+	// Rebuild from the origin relative input, taking only the advancing fraction from the tree
+	b2ShapeCastInput localInput = worldContext->input;
+	localInput.maxFraction = input->maxFraction;
 
-	b2CastOutput output = b2ShapeCastShape( input, shape, transform );
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2WorldTransform bodyTransform = b2GetBodyTransformQuick( world, body );
+	b2Transform transform = b2ToRelativeTransform( bodyTransform, worldContext->origin );
+
+	b2CastOutput output = b2ShapeCastShape( &localInput, shape, transform );
 	if ( output.fraction == 0.0f )
 	{
 		// Ignore overlapping shapes
@@ -2489,8 +3331,10 @@ static float MoverCastCallback( const b2ShapeCastInput* input, int proxyId, uint
 	return output.fraction;
 }
 
-float b2World_CastMover( b2WorldId worldId, const b2Capsule* mover, b2Vec2 translation, b2QueryFilter filter )
+float b2World_CastMover( b2WorldId worldId, b2Pos origin, const b2Capsule* mover, b2Vec2 translation,
+						 b2QueryFilter filter )
 {
+	B2_ASSERT( b2IsValidPos( origin ) );
 	B2_ASSERT( b2IsValidVec2( translation ) );
 	B2_ASSERT( mover->radius > 2.0f * B2_LINEAR_SLOP );
 
@@ -2501,27 +3345,48 @@ float b2World_CastMover( b2WorldId worldId, const b2Capsule* mover, b2Vec2 trans
 		return 1.0f;
 	}
 
-	b2ShapeCastInput input = { 0 };
-	input.proxy.points[0] = mover->center1;
-	input.proxy.points[1] = mover->center2;
-	input.proxy.count = 2;
-	input.proxy.radius = mover->radius;
-	input.translation = translation;
-	input.maxFraction = 1.0f;
-	input.canEncroach = true;
+	WorldMoverCastContext worldContext = { 0 };
+	worldContext.world = world;
+	worldContext.filter = filter;
+	worldContext.fraction = 1.0f;
+	worldContext.origin = origin;
+	worldContext.input.proxy.points[0] = mover->center1;
+	worldContext.input.proxy.points[1] = mover->center2;
+	worldContext.input.proxy.count = 2;
+	worldContext.input.proxy.radius = mover->radius;
+	worldContext.input.translation = translation;
+	worldContext.input.maxFraction = 1.0f;
+	worldContext.input.canEncroach = true;
 
-	WorldMoverCastContext worldContext = { world, filter, 1.0f };
+	// Bound the capsule in origin relative space then lift to a conservative world float box
+	b2Vec2 centers[2] = { mover->center1, mover->center2 };
+	b2AABB box = b2OffsetAABB( b2MakeAABB( centers, 2, mover->radius ), origin );
+	b2BoxCastInput treeInput = { box, translation, 1.0f };
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2DynamicTree_ShapeCast( world->broadPhase.trees + i, &input, filter.maskBits, MoverCastCallback, &worldContext );
+		b2DynamicTree_CastBox( world->broadPhase.trees + i, &treeInput, filter.maskBits, MoverCastCallback,
+							   &worldContext );
 
 		if ( worldContext.fraction == 0.0f )
 		{
-			return 0.0f;
+			break;
 		}
 
-		input.maxFraction = worldContext.fraction;
+		treeInput.maxFraction = worldContext.fraction;
+	}
+
+	if ( world->recording != NULL )
+	{
+		b2RecBuffer recBuf = { 0 };
+		b2RecW_WORLDID( &recBuf, worldId );
+		b2RecW_POSITION( &recBuf, origin );
+		b2RecW_CAPSULE( &recBuf, *mover );
+		b2RecW_VEC2( &recBuf, translation );
+		b2RecW_QUERYFILTER( &recBuf, filter );
+		b2RecW_F32( &recBuf, worldContext.fraction );
+		b2RecCommitRecord( world->recording, 0xE6, recBuf.data, recBuf.size );
+		b2RecBufFree( &recBuf );
 	}
 
 	return worldContext.fraction;
@@ -2530,9 +3395,10 @@ float b2World_CastMover( b2WorldId worldId, const b2Capsule* mover, b2Vec2 trans
 typedef struct WorldMoverContext
 {
 	b2World* world;
-	b2PlaneResultFcn* fcn;
+	b2PlaneResultCallbackFcn* fcn;
 	b2QueryFilter filter;
 	b2Capsule mover;
+	b2Pos origin;
 	void* userContext;
 } WorldMoverContext;
 
@@ -2544,15 +3410,16 @@ static bool TreeCollideCallback( int proxyId, uint64_t userData, void* context )
 	WorldMoverContext* worldContext = (WorldMoverContext*)context;
 	b2World* world = worldContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
 	if ( b2ShouldQueryCollide( shape->filter, worldContext->filter ) == false )
 	{
 		return true;
 	}
 
-	b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
-	b2Transform transform = b2GetBodyTransformQuick( world, body );
+	// Re-center on the query origin, the mover and the resulting planes are origin relative
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2Transform transform = b2ToRelativeTransform( b2GetBodyTransformQuick( world, body ), worldContext->origin );
 
 	b2PlaneResult result = b2CollideMover( &worldContext->mover, shape, transform );
 
@@ -2566,9 +3433,10 @@ static bool TreeCollideCallback( int proxyId, uint64_t userData, void* context )
 	return true;
 }
 
-// It is tempting to use a shape proxy for the mover, but this makes handling deep overlap difficult and the generality may
-// not be worth it.
-void b2World_CollideMover( b2WorldId worldId, const b2Capsule* mover, b2QueryFilter filter, b2PlaneResultFcn* fcn, void* context )
+// It is tempting to use a shape proxy for the mover, but this makes handling deep overlap difficult
+// and the generality may not be worth it.
+void b2World_CollideMover( b2WorldId worldId, b2Pos origin, const b2Capsule* mover, b2QueryFilter filter,
+						   b2PlaneResultCallbackFcn* fcn, void* context )
 {
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
@@ -2577,106 +3445,84 @@ void b2World_CollideMover( b2WorldId worldId, const b2Capsule* mover, b2QueryFil
 		return;
 	}
 
+	B2_ASSERT( b2IsValidPos( origin ) );
+
+	b2RecQueryWriter recWriter = { 0 };
+	if ( world->recording != NULL )
+	{
+		b2RecQueryBegin( &recWriter, context );
+		recWriter.userFcn.planeFcn = fcn;
+		b2RecW_WORLDID( &recWriter.buf, worldId );
+		b2RecW_POSITION( &recWriter.buf, origin );
+		b2RecW_CAPSULE( &recWriter.buf, *mover );
+		b2RecW_QUERYFILTER( &recWriter.buf, filter );
+		recWriter.countOffset = b2RecReserveU32( &recWriter.buf );
+		fcn = b2RecPlaneTrampoline;
+		context = &recWriter;
+	}
+
 	b2Vec2 r = { mover->radius, mover->radius };
 
-	b2AABB aabb;
-	aabb.lowerBound = b2Sub( b2Min( mover->center1, mover->center2 ), r );
-	aabb.upperBound = b2Add( b2Max( mover->center1, mover->center2 ), r );
+	// Relative box lifted to world float with outward rounding, conservative for the tree
+	b2AABB relBox;
+	relBox.lowerBound = b2Sub( b2Min( mover->center1, mover->center2 ), r );
+	relBox.upperBound = b2Add( b2Max( mover->center1, mover->center2 ), r );
+	b2AABB aabb = b2OffsetAABB( relBox, origin );
 
 	WorldMoverContext worldContext = {
-		world, fcn, filter, *mover, context,
+		world, fcn, filter, *mover, origin, context,
 	};
 
 	for ( int i = 0; i < b2_bodyTypeCount; ++i )
 	{
-		b2DynamicTree_Query( world->broadPhase.trees + i, aabb, filter.maskBits, TreeCollideCallback, &worldContext );
+		b2DynamicTree_OverlapAABB( world->broadPhase.trees + i, aabb, filter.maskBits, TreeCollideCallback,
+								   &worldContext );
+	}
+
+	if ( world->recording != NULL )
+	{
+		b2RecPatchU32( &recWriter.buf, recWriter.countOffset, recWriter.hitCount );
+		// CollideMover returns void; no TREESTATS tail
+		b2RecQueryCommit( world->recording, 0xE4, &recWriter );
 	}
 }
 
-#if 0
-
-void b2World_Dump()
+void b2World_SetCustomFilterCallback( b2WorldId worldId, b2CustomFilterCallbackFcn* fcn, void* context )
 {
-	if (m_locked)
+	b2World* world = b2GetWorldFromId( worldId );
+	if ( fcn != NULL && world->recording != NULL )
 	{
+		printf( "b2World_SetCustomFilterCallback: customFilter not supported while recording\n" );
+		B2_ASSERT( false && "customFilter callbacks are not supported while recording" );
 		return;
 	}
 
-	b2OpenDump("box2d_dump.inl");
-
-	b2Dump("b2Vec2 g(%.9g, %.9g);\n", m_gravity.x, m_gravity.y);
-	b2Dump("m_world->SetGravity(g);\n");
-
-	b2Dump("b2Body** sims = (b2Body**)b2Alloc(%d * sizeof(b2Body*));\n", m_bodyCount);
-	b2Dump("b2Joint** joints = (b2Joint**)b2Alloc(%d * sizeof(b2Joint*));\n", m_jointCount);
-
-	int32 i = 0;
-	for (b2Body* b = m_bodyList; b; b = b->m_next)
-	{
-		b->m_islandIndex = i;
-		b->Dump();
-		++i;
-	}
-
-	i = 0;
-	for (b2Joint* j = m_jointList; j; j = j->m_next)
-	{
-		j->m_index = i;
-		++i;
-	}
-
-	// First pass on joints, skip gear joints.
-	for (b2Joint* j = m_jointList; j; j = j->m_next)
-	{
-		if (j->m_type == e_gearJoint)
-		{
-			continue;
-		}
-
-		b2Dump("{\n");
-		j->Dump();
-		b2Dump("}\n");
-	}
-
-	// Second pass on joints, only gear joints.
-	for (b2Joint* j = m_jointList; j; j = j->m_next)
-	{
-		if (j->m_type != e_gearJoint)
-		{
-			continue;
-		}
-
-		b2Dump("{\n");
-		j->Dump();
-		b2Dump("}\n");
-	}
-
-	b2Dump("b2Free(joints);\n");
-	b2Dump("b2Free(sims);\n");
-	b2Dump("joints = nullptr;\n");
-	b2Dump("sims = nullptr;\n");
-
-	b2CloseDump();
-}
-#endif
-
-void b2World_SetCustomFilterCallback( b2WorldId worldId, b2CustomFilterFcn* fcn, void* context )
-{
-	b2World* world = b2GetWorldFromId( worldId );
 	world->customFilterFcn = fcn;
 	world->customFilterContext = context;
 }
 
-void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveFcn* fcn, void* context )
+void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveCallbackFcn* preSolveFcn,
+								  b2PreContinuousCallbackFcn* preContinuousFcn, void* context )
 {
 	b2World* world = b2GetWorldFromId( worldId );
-	world->preSolveFcn = fcn;
+	if ( ( preSolveFcn != NULL || preContinuousFcn != NULL ) && world->recording != NULL )
+	{
+		printf( "b2World_SetPreSolveCallback: preSolve not supported while recording\n" );
+		B2_ASSERT( false && "preSolve callbacks are not supported while recording" );
+		return;
+	}
+
+	world->preSolveFcn = preSolveFcn;
+	world->preContinuousFcn = preContinuousFcn;
 	world->preSolveContext = context;
 }
 
 void b2World_SetGravity( b2WorldId worldId, b2Vec2 gravity )
 {
+	B2_CHECK_INPUT( b2IsValidVec2( gravity ) );
+
 	b2World* world = b2GetWorldFromId( worldId );
+	B2_REC( world, WorldSetGravity, worldId, gravity );
 	world->gravity = gravity;
 }
 
@@ -2689,7 +3535,7 @@ b2Vec2 b2World_GetGravity( b2WorldId worldId )
 struct ExplosionContext
 {
 	b2World* world;
-	b2Vec2 position;
+	b2Pos position;
 	float radius;
 	float falloff;
 	float impulsePerLength;
@@ -2700,26 +3546,28 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 	B2_UNUSED( proxyId );
 
 	int shapeId = (int)userData;
-
 	struct ExplosionContext* explosionContext = context;
 	b2World* world = explosionContext->world;
 
-	b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 
-	b2Body* body = b2BodyArray_Get( &world->bodies, shape->bodyId );
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
 	B2_ASSERT( body->type == b2_dynamicBody );
 
-	b2Transform transform = b2GetBodyTransformQuick( world, body );
+	b2WorldTransform xf = b2GetBodyTransformQuick( world, body );
+
+	// Re-center the explosion into the shape local frame so distance and direction stay precise
+	// far from the origin. Everything below runs in that near-origin frame.
+	b2Vec2 localPosition = b2InvTransformWorldPoint( xf, explosionContext->position );
 
 	b2DistanceInput input;
 	input.proxyA = b2MakeShapeDistanceProxy( shape );
-	input.proxyB = b2MakeProxy( &explosionContext->position, 1, 0.0f );
-	input.transformA = transform;
-	input.transformB = b2Transform_identity;
+	input.proxyB = b2MakeProxy( &localPosition, 1, 0.0f );
+	input.transform = b2Transform_identity;
 	input.useRadii = true;
 
 	b2SimplexCache cache = { 0 };
-	b2DistanceOutput output = b2ShapeDistance( &input, &cache, NULL, 0 );
+	b2DistanceOutput output = b2ComputeShapeDistance( &input, &cache, NULL, 0 );
 
 	float radius = explosionContext->radius;
 	float falloff = explosionContext->falloff;
@@ -2738,11 +3586,10 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 	b2Vec2 closestPoint = output.pointA;
 	if ( output.distance == 0.0f )
 	{
-		b2Vec2 localCentroid = b2GetShapeCentroid( shape );
-		closestPoint = b2TransformPoint( transform, localCentroid );
+		closestPoint = b2GetShapeCentroid( shape );
 	}
 
-	b2Vec2 direction = b2Sub( closestPoint, explosionContext->position );
+	b2Vec2 direction = b2Sub( closestPoint, localPosition );
 	if ( b2LengthSquared( direction ) > 100.0f * FLT_EPSILON * FLT_EPSILON )
 	{
 		direction = b2Normalize( direction );
@@ -2752,7 +3599,7 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 		direction = (b2Vec2){ 1.0f, 0.0f };
 	}
 
-	b2Vec2 localLine = b2InvRotateVector( transform.q, b2LeftPerp( direction ) );
+	b2Vec2 localLine = b2LeftPerp( direction );
 	float perimeter = b2GetShapeProjectedPerimeter( shape, localLine );
 	float scale = 1.0f;
 	if ( output.distance > radius && falloff > 0.0f )
@@ -2761,14 +3608,17 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 	}
 
 	float magnitude = explosionContext->impulsePerLength * perimeter * scale;
-	b2Vec2 impulse = b2MulSV( magnitude, direction );
+	b2Vec2 impulse = b2MulSV( magnitude, b2RotateVector( xf.q, direction ) );
 
 	int localIndex = body->localIndex;
-	b2SolverSet* set = b2SolverSetArray_Get( &world->solverSets, b2_awakeSet );
-	b2BodyState* state = b2BodyStateArray_Get( &set->bodyStates, localIndex );
-	b2BodySim* bodySim = b2BodySimArray_Get( &set->bodySims, localIndex );
+	b2SolverSet* set = b2Array_Get( world->solverSets, b2_awakeSet );
+	b2BodyState* state = b2Array_Get( set->bodyStates, localIndex );
+	b2BodySim* bodySim = b2Array_Get( set->bodySims, localIndex );
 	state->linearVelocity = b2MulAdd( state->linearVelocity, bodySim->invMass, impulse );
-	state->angularVelocity += bodySim->invInertia * b2Cross( b2Sub( closestPoint, bodySim->center ), impulse );
+
+	// Lever arm from the center of mass to the closest point, rotated to world
+	b2Vec2 r = b2RotateVector( xf.q, b2Sub( closestPoint, bodySim->localCenter ) );
+	state->angularVelocity += bodySim->invInertia * b2Cross( r, impulse );
 
 	return true;
 }
@@ -2776,15 +3626,15 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 void b2World_Explode( b2WorldId worldId, const b2ExplosionDef* explosionDef )
 {
 	uint64_t maskBits = explosionDef->maskBits;
-	b2Vec2 position = explosionDef->position;
+	b2Pos position = explosionDef->position;
 	float radius = explosionDef->radius;
 	float falloff = explosionDef->falloff;
 	float impulsePerLength = explosionDef->impulsePerLength;
 
-	B2_ASSERT( b2IsValidVec2( position ) );
-	B2_ASSERT( b2IsValidFloat( radius ) && radius >= 0.0f );
-	B2_ASSERT( b2IsValidFloat( falloff ) && falloff >= 0.0f );
-	B2_ASSERT( b2IsValidFloat( impulsePerLength ) );
+	B2_CHECK_INPUT( b2IsValidPos( position ) );
+	B2_CHECK_INPUT( b2IsValidFloat( radius ) && radius >= 0.0f );
+	B2_CHECK_INPUT( b2IsValidFloat( falloff ) && falloff >= 0.0f );
+	B2_CHECK_INPUT( b2IsValidFloat( impulsePerLength ) );
 
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
@@ -2793,17 +3643,20 @@ void b2World_Explode( b2WorldId worldId, const b2ExplosionDef* explosionDef )
 		return;
 	}
 
+	B2_REC( world, WorldExplode, worldId, *explosionDef );
+
 	struct ExplosionContext explosionContext = { world, position, radius, falloff, impulsePerLength };
 
-	b2AABB aabb;
-	aabb.lowerBound.x = position.x - ( radius + falloff );
-	aabb.lowerBound.y = position.y - ( radius + falloff );
-	aabb.upperBound.x = position.x + ( radius + falloff );
-	aabb.upperBound.y = position.y + ( radius + falloff );
+	// The broad-phase tree is float, so translate a local query box out to world with outward rounding.
+	float extent = radius + falloff;
+	b2AABB localBox = { { -extent, -extent }, { extent, extent } };
+	b2AABB aabb = b2OffsetAABB( localBox, position );
 
-	b2DynamicTree_Query( world->broadPhase.trees + b2_dynamicBody, aabb, maskBits, ExplosionCallback, &explosionContext );
+	b2DynamicTree_OverlapAABB( world->broadPhase.trees + b2_dynamicBody, aabb, maskBits, ExplosionCallback,
+							   &explosionContext );
 }
 
+// This is for internal testing. Not optimized.
 void b2World_RebuildStaticTree( b2WorldId worldId )
 {
 	b2World* world = b2GetWorldFromId( worldId );
@@ -2813,40 +3666,34 @@ void b2World_RebuildStaticTree( b2WorldId worldId )
 		return;
 	}
 
+	B2_REC( world, WorldRebuildStaticTree, worldId );
+
 	b2DynamicTree* staticTree = world->broadPhase.trees + b2_staticBody;
+
+	// Moved proxies must retain the flag in the rebuild.
+	int movedCount = 0;
+	int* movedProxies = NULL;
+	int proxyCount = b2DynamicTree_GetProxyCount( staticTree );
+	if ( b2HasTreeMoved( staticTree ) )
+	{
+		movedProxies = b2Alloc( proxyCount * sizeof( int ) );
+		movedCount = b2DynamicTree_GatherMovedProxies( staticTree, movedProxies );
+	}
+
 	b2DynamicTree_Rebuild( staticTree, true );
-}
 
-void b2World_EnableSpeculative( b2WorldId worldId, bool flag )
-{
-	b2World* world = b2GetWorldFromId( worldId );
-	world->enableSpeculative = flag;
-}
-
-#if B2_VALIDATE
-// When validating islands ids I have to compare the root island
-// ids because islands are not merged until the next time step.
-static int b2GetRootIslandId( b2World* world, int islandId )
-{
-	if ( islandId == B2_NULL_INDEX )
+	for ( int i = 0; i < movedCount; ++i )
 	{
-		return B2_NULL_INDEX;
+		b2DynamicTree_MarkProxyMovedSerial( staticTree, movedProxies[i] );
 	}
 
-	b2Island* island = b2IslandArray_Get( &world->islands, islandId );
-
-	int rootId = islandId;
-	b2Island* rootIsland = island;
-	while ( rootIsland->parentIsland != B2_NULL_INDEX )
+	if ( movedProxies != NULL )
 	{
-		b2Island* parent = b2IslandArray_Get( &world->islands, rootIsland->parentIsland );
-		rootId = rootIsland->parentIsland;
-		rootIsland = parent;
+		b2Free( movedProxies, proxyCount * sizeof( int ) );
 	}
-
-	return rootId;
 }
 
+#if B2_ENABLE_VALIDATION
 // This validates island graph connectivity for each body
 void b2ValidateConnectivity( b2World* world )
 {
@@ -2867,7 +3714,7 @@ void b2ValidateConnectivity( b2World* world )
 		B2_ASSERT( bodyIndex == body->id );
 
 		// Need to get the root island because islands are not merged until the next time step
-		int bodyIslandId = b2GetRootIslandId( world, body->islandId );
+		int bodyIslandId = body->islandId;
 		int bodySetIndex = body->setIndex;
 
 		int contactKey = body->headContactKey;
@@ -2876,14 +3723,14 @@ void b2ValidateConnectivity( b2World* world )
 			int contactId = contactKey >> 1;
 			int edgeIndex = contactKey & 1;
 
-			b2Contact* contact = b2ContactArray_Get( &world->contacts, contactId );
+			b2Contact* contact = b2Array_Get( world->contacts, contactId );
 
 			bool touching = ( contact->flags & b2_contactTouchingFlag ) != 0;
 			if ( touching )
 			{
 				if ( bodySetIndex != b2_staticSet )
 				{
-					int contactIslandId = b2GetRootIslandId( world, contact->islandId );
+					int contactIslandId = contact->islandId;
 					B2_ASSERT( contactIslandId == bodyIslandId );
 				}
 			}
@@ -2901,11 +3748,11 @@ void b2ValidateConnectivity( b2World* world )
 			int jointId = jointKey >> 1;
 			int edgeIndex = jointKey & 1;
 
-			b2Joint* joint = b2JointArray_Get( &world->joints, jointId );
+			b2Joint* joint = b2Array_Get( world->joints, jointId );
 
 			int otherEdgeIndex = edgeIndex ^ 1;
 
-			b2Body* otherBody = b2BodyArray_Get( &world->bodies, joint->edges[otherEdgeIndex].bodyId );
+			b2Body* otherBody = b2Array_Get( world->bodies, joint->edges[otherEdgeIndex].bodyId );
 
 			if ( bodySetIndex == b2_disabledSet || otherBody->setIndex == b2_disabledSet )
 			{
@@ -2913,14 +3760,19 @@ void b2ValidateConnectivity( b2World* world )
 			}
 			else if ( bodySetIndex == b2_staticSet )
 			{
+				// Intentional nesting
 				if ( otherBody->setIndex == b2_staticSet )
 				{
 					B2_ASSERT( joint->islandId == B2_NULL_INDEX );
 				}
 			}
+			else if ( body->type != b2_dynamicBody && otherBody->type != b2_dynamicBody )
+			{
+				B2_ASSERT( joint->islandId == B2_NULL_INDEX );
+			}
 			else
 			{
-				int jointIslandId = b2GetRootIslandId( world, joint->islandId );
+				int jointIslandId = joint->islandId;
 				B2_ASSERT( jointIslandId == bodyIslandId );
 			}
 
@@ -2959,15 +3811,15 @@ void b2ValidateSolverSets( b2World* world )
 				B2_ASSERT( set->islandSims.count == 0 );
 				B2_ASSERT( set->bodyStates.count == 0 );
 			}
-			else if ( setIndex == b2_awakeSet )
-			{
-				B2_ASSERT( set->bodySims.count == set->bodyStates.count );
-				B2_ASSERT( set->jointSims.count == 0 );
-			}
 			else if ( setIndex == b2_disabledSet )
 			{
 				B2_ASSERT( set->islandSims.count == 0 );
 				B2_ASSERT( set->bodyStates.count == 0 );
+			}
+			else if ( setIndex == b2_awakeSet )
+			{
+				B2_ASSERT( set->bodySims.count == set->bodyStates.count );
+				B2_ASSERT( set->jointSims.count == 0 );
 			}
 			else
 			{
@@ -2988,7 +3840,20 @@ void b2ValidateSolverSets( b2World* world )
 					b2Body* body = bodies + bodyId;
 					B2_ASSERT( body->setIndex == setIndex );
 					B2_ASSERT( body->localIndex == i );
-					B2_ASSERT( body->generation == body->generation );
+
+					uint32_t syncedFlags = body->flags & ~( b2_isFast | b2_bodyTransientFlags );
+					B2_ASSERT( ( bodySim->flags & syncedFlags ) == syncedFlags );
+
+					b2BodyState* bodyState = b2GetBodyState( world, body );
+					if ( bodyState != NULL )
+					{
+						B2_ASSERT( ( bodyState->flags & syncedFlags ) == syncedFlags );
+					}
+
+					if ( body->type == b2_dynamicBody )
+					{
+						B2_ASSERT( body->flags & b2_dynamicFlag );
+					}
 
 					if ( setIndex == b2_disabledSet )
 					{
@@ -3000,7 +3865,7 @@ void b2ValidateSolverSets( b2World* world )
 					int shapeId = body->headShapeId;
 					while ( shapeId != B2_NULL_INDEX )
 					{
-						b2Shape* shape = b2ShapeArray_Get( &world->shapes, shapeId );
+						b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 						B2_ASSERT( shape->id == shapeId );
 						B2_ASSERT( shape->prevShapeId == prevShapeId );
 
@@ -3029,7 +3894,7 @@ void b2ValidateSolverSets( b2World* world )
 						int contactId = contactKey >> 1;
 						int edgeIndex = contactKey & 1;
 
-						b2Contact* contact = b2ContactArray_Get( &world->contacts, contactId );
+						b2Contact* contact = b2Array_Get( world->contacts, contactId );
 						B2_ASSERT( contact->setIndex != b2_staticSet );
 						B2_ASSERT( contact->edges[0].bodyId == bodyId || contact->edges[1].bodyId == bodyId );
 						contactKey = contact->edges[edgeIndex].nextKey;
@@ -3042,17 +3907,21 @@ void b2ValidateSolverSets( b2World* world )
 						int jointId = jointKey >> 1;
 						int edgeIndex = jointKey & 1;
 
-						b2Joint* joint = b2JointArray_Get( &world->joints, jointId );
+						b2Joint* joint = b2Array_Get( world->joints, jointId );
 
 						int otherEdgeIndex = edgeIndex ^ 1;
 
-						b2Body* otherBody = b2BodyArray_Get( &world->bodies, joint->edges[otherEdgeIndex].bodyId );
+						b2Body* otherBody = b2Array_Get( world->bodies, joint->edges[otherEdgeIndex].bodyId );
 
 						if ( setIndex == b2_disabledSet || otherBody->setIndex == b2_disabledSet )
 						{
 							B2_ASSERT( joint->setIndex == b2_disabledSet );
 						}
 						else if ( setIndex == b2_staticSet && otherBody->setIndex == b2_staticSet )
+						{
+							B2_ASSERT( joint->setIndex == b2_staticSet );
+						}
+						else if ( body->type != b2_dynamicBody && otherBody->type != b2_dynamicBody )
 						{
 							B2_ASSERT( joint->setIndex == b2_staticSet );
 						}
@@ -3082,7 +3951,7 @@ void b2ValidateSolverSets( b2World* world )
 				for ( int i = 0; i < set->contactSims.count; ++i )
 				{
 					b2ContactSim* contactSim = set->contactSims.data + i;
-					b2Contact* contact = b2ContactArray_Get( &world->contacts, contactSim->contactId );
+					b2Contact* contact = b2Array_Get( world->contacts, contactSim->contactId );
 					if ( setIndex == b2_awakeSet )
 					{
 						// contact should be non-touching if awake
@@ -3093,6 +3962,11 @@ void b2ValidateSolverSets( b2World* world )
 					B2_ASSERT( contact->setIndex == setIndex );
 					B2_ASSERT( contact->colorIndex == B2_NULL_INDEX );
 					B2_ASSERT( contact->localIndex == i );
+
+					b2Body* edgeBodyA = b2Array_Get( world->bodies, contact->edges[0].bodyId );
+					b2Body* edgeBodyB = b2Array_Get( world->bodies, contact->edges[1].bodyId );
+					B2_ASSERT( contactSim->encodedBodySimA == b2EncodeBodySimIndex( edgeBodyA ) );
+					B2_ASSERT( contactSim->encodedBodySimB == b2EncodeBodySimIndex( edgeBodyB ) );
 				}
 			}
 
@@ -3103,7 +3977,7 @@ void b2ValidateSolverSets( b2World* world )
 				for ( int i = 0; i < set->jointSims.count; ++i )
 				{
 					b2JointSim* jointSim = set->jointSims.data + i;
-					b2Joint* joint = b2JointArray_Get( &world->joints, jointSim->jointId );
+					b2Joint* joint = b2Array_Get( world->joints, jointSim->jointId );
 					B2_ASSERT( joint->setIndex == setIndex );
 					B2_ASSERT( joint->colorIndex == B2_NULL_INDEX );
 					B2_ASSERT( joint->localIndex == i );
@@ -3117,7 +3991,7 @@ void b2ValidateSolverSets( b2World* world )
 				for ( int i = 0; i < set->islandSims.count; ++i )
 				{
 					b2IslandSim* islandSim = set->islandSims.data + i;
-					b2Island* island = b2IslandArray_Get( &world->islands, islandSim->islandId );
+					b2Island* island = b2Array_Get( world->islands, islandSim->islandId );
 					B2_ASSERT( island->setIndex == setIndex );
 					B2_ASSERT( island->localIndex == i );
 				}
@@ -3146,56 +4020,67 @@ void b2ValidateSolverSets( b2World* world )
 	for ( int colorIndex = 0; colorIndex < B2_GRAPH_COLOR_COUNT; ++colorIndex )
 	{
 		b2GraphColor* color = world->constraintGraph.colors + colorIndex;
+		int bitCount = 0;
+
+		B2_ASSERT( color->contactSims.count >= 0 );
+
+		totalContactCount += color->contactSims.count;
+		for ( int i = 0; i < color->contactSims.count; ++i )
 		{
-			B2_ASSERT( color->contactSims.count >= 0 );
-			totalContactCount += color->contactSims.count;
-			for ( int i = 0; i < color->contactSims.count; ++i )
+			b2ContactSim* contactSim = color->contactSims.data + i;
+			b2Contact* contact = b2Array_Get( world->contacts, contactSim->contactId );
+			// contact should be touching in the constraint graph or awaiting transfer to non-touching.
+			B2_ASSERT( contactSim->manifold.pointCount > 0 ||
+					   ( contactSim->simFlags & ( b2_simStoppedTouching | b2_simDisjoint ) ) != 0 );
+			B2_ASSERT( contact->setIndex == b2_awakeSet );
+			B2_ASSERT( contact->colorIndex == colorIndex );
+			B2_ASSERT( contact->localIndex == i );
+
+			int bodyIdA = contact->edges[0].bodyId;
+			int bodyIdB = contact->edges[1].bodyId;
+
+			b2Body* edgeBodyA = b2Array_Get( world->bodies, bodyIdA );
+			b2Body* edgeBodyB = b2Array_Get( world->bodies, bodyIdB );
+			B2_ASSERT( contactSim->encodedBodySimA == b2EncodeBodySimIndex( edgeBodyA ) );
+			B2_ASSERT( contactSim->encodedBodySimB == b2EncodeBodySimIndex( edgeBodyB ) );
+
+			if ( colorIndex < B2_OVERFLOW_INDEX )
 			{
-				b2ContactSim* contactSim = color->contactSims.data + i;
-				b2Contact* contact = b2ContactArray_Get( &world->contacts, contactSim->contactId );
-				// contact should be touching in the constraint graph or awaiting transfer to non-touching
-				B2_ASSERT( contactSim->manifold.pointCount > 0 ||
-						   ( contactSim->simFlags & ( b2_simStoppedTouching | b2_simDisjoint ) ) != 0 );
-				B2_ASSERT( contact->setIndex == b2_awakeSet );
-				B2_ASSERT( contact->colorIndex == colorIndex );
-				B2_ASSERT( contact->localIndex == i );
+				B2_ASSERT( b2GetBit( &color->bodySet, bodyIdA ) == ( edgeBodyA->type == b2_dynamicBody ) );
+				B2_ASSERT( b2GetBit( &color->bodySet, bodyIdB ) == ( edgeBodyB->type == b2_dynamicBody ) );
 
-				int bodyIdA = contact->edges[0].bodyId;
-				int bodyIdB = contact->edges[1].bodyId;
-
-				if ( colorIndex < B2_OVERFLOW_INDEX )
-				{
-					b2Body* bodyA = b2BodyArray_Get( &world->bodies, bodyIdA );
-					b2Body* bodyB = b2BodyArray_Get( &world->bodies, bodyIdB );
-					B2_ASSERT( b2GetBit( &color->bodySet, bodyIdA ) == ( bodyA->type != b2_staticBody ) );
-					B2_ASSERT( b2GetBit( &color->bodySet, bodyIdB ) == ( bodyB->type != b2_staticBody ) );
-				}
+				bitCount += edgeBodyA->type == b2_dynamicBody ? 1 : 0;
+				bitCount += edgeBodyB->type == b2_dynamicBody ? 1 : 0;
 			}
 		}
 
+		B2_ASSERT( color->jointSims.count >= 0 );
+		totalJointCount += color->jointSims.count;
+		for ( int i = 0; i < color->jointSims.count; ++i )
 		{
-			B2_ASSERT( color->jointSims.count >= 0 );
-			totalJointCount += color->jointSims.count;
-			for ( int i = 0; i < color->jointSims.count; ++i )
+			b2JointSim* jointSim = color->jointSims.data + i;
+			b2Joint* joint = b2Array_Get( world->joints, jointSim->jointId );
+			B2_ASSERT( joint->setIndex == b2_awakeSet );
+			B2_ASSERT( joint->colorIndex == colorIndex );
+			B2_ASSERT( joint->localIndex == i );
+
+			int bodyIdA = joint->edges[0].bodyId;
+			int bodyIdB = joint->edges[1].bodyId;
+
+			if ( colorIndex < B2_OVERFLOW_INDEX )
 			{
-				b2JointSim* jointSim = color->jointSims.data + i;
-				b2Joint* joint = b2JointArray_Get( &world->joints, jointSim->jointId );
-				B2_ASSERT( joint->setIndex == b2_awakeSet );
-				B2_ASSERT( joint->colorIndex == colorIndex );
-				B2_ASSERT( joint->localIndex == i );
+				b2Body* bodyA = b2Array_Get( world->bodies, bodyIdA );
+				b2Body* bodyB = b2Array_Get( world->bodies, bodyIdB );
+				B2_ASSERT( b2GetBit( &color->bodySet, bodyIdA ) == ( bodyA->type == b2_dynamicBody ) );
+				B2_ASSERT( b2GetBit( &color->bodySet, bodyIdB ) == ( bodyB->type == b2_dynamicBody ) );
 
-				int bodyIdA = joint->edges[0].bodyId;
-				int bodyIdB = joint->edges[1].bodyId;
-
-				if ( colorIndex < B2_OVERFLOW_INDEX )
-				{
-					b2Body* bodyA = b2BodyArray_Get( &world->bodies, bodyIdA );
-					b2Body* bodyB = b2BodyArray_Get( &world->bodies, bodyIdB );
-					B2_ASSERT( b2GetBit( &color->bodySet, bodyIdA ) == ( bodyA->type != b2_staticBody ) );
-					B2_ASSERT( b2GetBit( &color->bodySet, bodyIdB ) == ( bodyB->type != b2_staticBody ) );
-				}
+				bitCount += bodyA->type == b2_dynamicBody ? 1 : 0;
+				bitCount += bodyB->type == b2_dynamicBody ? 1 : 0;
 			}
 		}
+
+		// Validate the bit population for this graph color
+		B2_ASSERT( bitCount == b2CountSetBits( &color->bodySet ) );
 	}
 
 	int contactIdCount = b2GetIdCount( &world->contactIdPool );
@@ -3208,24 +4093,19 @@ void b2ValidateSolverSets( b2World* world )
 // Validate shapes
 // This is very slow on compounds
 #if 0
-	int shapeCapacity = b2Array(world->shapeArray).count;
+	int shapeCapacity = world->shapes.count;
 	for (int shapeIndex = 0; shapeIndex < shapeCapacity; shapeIndex += 1)
 	{
-		b2Shape* shape = world->shapeArray + shapeIndex;
+		b2Shape* shape = world->shapes.data + shapeIndex;
 		if (shape->id != shapeIndex)
 		{
 			continue;
 		}
 
-		B2_ASSERT(0 <= shape->bodyId && shape->bodyId < b2Array(world->bodyArray).count);
+		b2Body* body = b2Array_Get(world->bodies, shape->bodyId);
 
-		b2Body* body = world->bodyArray + shape->bodyId;
-		B2_ASSERT(0 <= body->setIndex && body->setIndex < b2Array(world->solverSetArray).count);
-
-		b2SolverSet* set = world->solverSetArray + body->setIndex;
-		B2_ASSERT(0 <= body->localIndex && body->localIndex < set->sims.count);
-
-		b2BodySim* bodySim = set->sims.data + body->localIndex;
+		b2SolverSet* set = b2Array_Get(world->solverSets, body->setIndex);
+		b2BodySim* bodySim = b2Array_Get(set->bodySims, body->localIndex);
 		B2_ASSERT(bodySim->bodyId == shape->bodyId);
 
 		bool found = false;
@@ -3233,8 +4113,7 @@ void b2ValidateSolverSets( b2World* world )
 		int index = body->headShapeId;
 		while (index != B2_NULL_INDEX)
 		{
-			b2CheckId(world->shapeArray, index);
-			b2Shape* s = world->shapeArray + index;
+			b2Shape* s = b2Array_Get(world->shapes, index);
 			if (index == shapeIndex)
 			{
 				found = true;
@@ -3259,7 +4138,7 @@ void b2ValidateContacts( b2World* world )
 
 	for ( int contactIndex = 0; contactIndex < contactCount; ++contactIndex )
 	{
-		b2Contact* contact = b2ContactArray_Get( &world->contacts, contactIndex );
+		b2Contact* contact = b2Array_Get( world->contacts, contactIndex );
 		if ( contact->contactId == B2_NULL_INDEX )
 		{
 			continue;

@@ -3,22 +3,17 @@
 
 #include "sensor.h"
 
-#include "array.h"
 #include "body.h"
-#include "contact.h"
-#include "ctz.h"
 #include "physics_world.h"
+#include "platform.h"
+#include "qsort.h"
 #include "shape.h"
+#include "solver_set.h"
+#include "task.h"
 
 #include "box2d/collision.h"
 
 #include <stddef.h>
-#include <stdlib.h>
-
-B2_ARRAY_SOURCE( b2Visitor, b2Visitor )
-B2_ARRAY_SOURCE( b2Sensor, b2Sensor )
-B2_ARRAY_SOURCE( b2SensorTaskContext, b2SensorTaskContext )
-B2_ARRAY_SOURCE( b2SensorHit, b2SensorHit )
 
 struct b2SensorQueryContext
 {
@@ -26,7 +21,7 @@ struct b2SensorQueryContext
 	b2SensorTaskContext* taskContext;
 	b2Sensor* sensor;
 	b2Shape* sensorShape;
-	b2Transform transform;
+	b2WorldTransform transform;
 };
 
 // Sensor shapes need to
@@ -61,7 +56,7 @@ static bool b2SensorQueryCallback( int proxyId, uint64_t userData, void* context
 	}
 
 	b2World* world = queryContext->world;
-	b2Shape* otherShape = b2ShapeArray_Get( &world->shapes, shapeId );
+	b2Shape* otherShape = b2Array_Get( world->shapes, shapeId );
 
 	// Are sensor events enabled on the other shape?
 	if ( otherShape->enableSensorEvents == false )
@@ -76,34 +71,37 @@ static bool b2SensorQueryCallback( int proxyId, uint64_t userData, void* context
 	}
 
 	// Check filter
-	if ( b2ShouldShapesCollide( sensorShape->filter, otherShape->filter ) == false )
+	if ( b2ShouldFiltersCollide( sensorShape->filter, otherShape->filter ) == false )
 	{
 		return true;
 	}
 
 	// Custom user filter
-	b2CustomFilterFcn* customFilterFcn = queryContext->world->customFilterFcn;
-	if ( customFilterFcn != NULL )
+	if ( sensorShape->enableCustomFiltering || otherShape->enableCustomFiltering )
 	{
-		b2ShapeId idA = { sensorShapeId + 1, world->worldId, sensorShape->generation };
-		b2ShapeId idB = { shapeId + 1, world->worldId, otherShape->generation };
-		bool shouldCollide = customFilterFcn( idA, idB, queryContext->world->customFilterContext );
-		if ( shouldCollide == false )
+		b2CustomFilterCallbackFcn* customFilterFcn = queryContext->world->customFilterFcn;
+		if ( customFilterFcn != NULL )
 		{
-			return true;
+			b2ShapeId idA = { sensorShapeId + 1, world->worldId, sensorShape->generation };
+			b2ShapeId idB = { shapeId + 1, world->worldId, otherShape->generation };
+			bool shouldCollide = customFilterFcn( idA, idB, queryContext->world->customFilterContext );
+			if ( shouldCollide == false )
+			{
+				return true;
+			}
 		}
 	}
 
-	b2Transform otherTransform = b2GetBodyTransform( world, otherShape->bodyId );
+	// The relative pose is differenced in double so sensor overlap stays exact far from the origin
+	b2WorldTransform otherTransform = b2GetBodyTransform( world, otherShape->bodyId );
 
 	b2DistanceInput input;
 	input.proxyA = b2MakeShapeDistanceProxy( sensorShape );
 	input.proxyB = b2MakeShapeDistanceProxy( otherShape );
-	input.transformA = queryContext->transform;
-	input.transformB = otherTransform;
+	input.transform = b2InvMulWorldTransforms( queryContext->transform, otherTransform );
 	input.useRadii = true;
 	b2SimplexCache cache = { 0 };
-	b2DistanceOutput output = b2ShapeDistance( &input, &cache, NULL, 0 );
+	b2DistanceOutput output = b2ComputeShapeDistance( &input, &cache, NULL, 0 );
 
 	bool overlaps = output.distance < 10.0f * FLT_EPSILON;
 	if ( overlaps == false )
@@ -113,32 +111,18 @@ static bool b2SensorQueryCallback( int proxyId, uint64_t userData, void* context
 
 	// Record the overlap
 	b2Sensor* sensor = queryContext->sensor;
-	b2Visitor* shapeRef = b2VisitorArray_Add( &sensor->overlaps2 );
+	b2Visitor* shapeRef = b2Array_Emplace( sensor->overlaps2 );
 	shapeRef->shapeId = shapeId;
 	shapeRef->generation = otherShape->generation;
 
 	return true;
 }
 
-static int b2CompareVisitors( const void* a, const void* b )
-{
-	const b2Visitor* sa = a;
-	const b2Visitor* sb = b;
-
-	if ( sa->shapeId < sb->shapeId )
-	{
-		return -1;
-	}
-
-	return 1;
-}
-
-static void b2SensorTask( int startIndex, int endIndex, uint32_t threadIndex, void* context )
+static void b2SensorTask( int startIndex, int endIndex, int threadIndex, void* context )
 {
 	b2TracyCZoneNC( sensor_task, "Overlap", b2_colorBrown, true );
 
 	b2World* world = context;
-	B2_ASSERT( (int)threadIndex < world->workerCount );
 	b2SensorTaskContext* taskContext = world->sensorTaskContexts.data + threadIndex;
 
 	B2_ASSERT( startIndex < endIndex );
@@ -146,26 +130,26 @@ static void b2SensorTask( int startIndex, int endIndex, uint32_t threadIndex, vo
 	b2DynamicTree* trees = world->broadPhase.trees;
 	for ( int sensorIndex = startIndex; sensorIndex < endIndex; ++sensorIndex )
 	{
-		b2Sensor* sensor = b2SensorArray_Get( &world->sensors, sensorIndex );
-		b2Shape* sensorShape = b2ShapeArray_Get( &world->shapes, sensor->shapeId );
+		b2Sensor* sensor = b2Array_Get( world->sensors, sensorIndex );
+		b2Shape* sensorShape = b2Array_Get( world->shapes, sensor->shapeId );
 
 		// Swap overlap arrays
-		b2VisitorArray temp = sensor->overlaps1;
+		b2Array( b2Visitor ) temp = sensor->overlaps1;
 		sensor->overlaps1 = sensor->overlaps2;
 		sensor->overlaps2 = temp;
-		b2VisitorArray_Clear( &sensor->overlaps2 );
+		b2Array_Clear( sensor->overlaps2 );
 
 		// Append sensor hits
 		int hitCount = sensor->hits.count;
 		for ( int i = 0; i < hitCount; ++i )
 		{
-			b2VisitorArray_Push( &sensor->overlaps2, sensor->hits.data[i] );
+			b2Array_Push( sensor->overlaps2, sensor->hits.data[i] );
 		}
 
 		// Clear the hits
-		b2VisitorArray_Clear( &sensor->hits );
+		b2Array_Clear( sensor->hits );
 
-		b2Body* body = b2BodyArray_Get( &world->bodies, sensorShape->bodyId );
+		b2Body* body = b2Array_Get( world->bodies, sensorShape->bodyId );
 		if ( body->setIndex == b2_disabledSet || sensorShape->enableSensorEvents == false )
 		{
 			if ( sensor->overlaps1.count != 0 )
@@ -176,7 +160,7 @@ static void b2SensorTask( int startIndex, int endIndex, uint32_t threadIndex, vo
 			continue;
 		}
 
-		b2Transform transform = b2GetBodyTransformQuick( world, body );
+		b2WorldTransform transform = b2GetBodyTransformQuick( world, body );
 
 		struct b2SensorQueryContext queryContext = {
 			.world = world,
@@ -190,12 +174,31 @@ static void b2SensorTask( int startIndex, int endIndex, uint32_t threadIndex, vo
 		b2AABB queryBounds = sensorShape->aabb;
 
 		// Query all trees
-		b2DynamicTree_Query( trees + 0, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback, &queryContext );
-		b2DynamicTree_Query( trees + 1, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback, &queryContext );
-		b2DynamicTree_Query( trees + 2, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback, &queryContext );
+		b2DynamicTree_OverlapAABB( trees + 0, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
+								   &queryContext );
+		b2DynamicTree_OverlapAABB( trees + 1, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
+								   &queryContext );
+		b2DynamicTree_OverlapAABB( trees + 2, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
+								   &queryContext );
 
 		// Sort the overlaps to enable finding begin and end events.
-		qsort( sensor->overlaps2.data, sensor->overlaps2.count, sizeof( b2Visitor ), b2CompareVisitors );
+		{
+			b2Visitor* visitors = sensor->overlaps2.data;
+#define LESS( i, j ) ( visitors[(int)( i )].shapeId < visitors[(int)( j )].shapeId )
+#define SWAP( i, j )                                                                                                   \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		b2Visitor swapTemp = visitors[(int)( i )];                                                                     \
+		visitors[(int)( i )] = visitors[(int)( j )];                                                                   \
+		visitors[(int)( j )] = swapTemp;                                                                               \
+	}                                                                                                                  \
+	while ( 0 )
+
+			QSORT( sensor->overlaps2.count, LESS, SWAP );
+
+#undef LESS
+#undef SWAP
+		}
 
 		// Remove duplicates from overlaps2 (sorted). Duplicates are possible due to the hit events appended earlier.
 		int uniqueCount = 0;
@@ -238,7 +241,7 @@ static void b2SensorTask( int startIndex, int endIndex, uint32_t threadIndex, vo
 	b2TracyCZoneEnd( sensor_task );
 }
 
-void b2OverlapSensors( b2World* world )
+void b2BeginSensors( b2World* world )
 {
 	int sensorCount = world->sensors.count;
 	if ( sensorCount == 0 )
@@ -248,8 +251,6 @@ void b2OverlapSensors( b2World* world )
 
 	B2_ASSERT( world->workerCount > 0 );
 
-	b2TracyCZoneNC( overlap_sensors, "Sensors", b2_colorMediumPurple, true );
-
 	for ( int i = 0; i < world->workerCount; ++i )
 	{
 		b2SetBitCountAndClear( &world->sensorTaskContexts.data[i].eventBits, sensorCount );
@@ -257,14 +258,18 @@ void b2OverlapSensors( b2World* world )
 
 	// Parallel-for sensors overlaps
 	int minRange = 16;
-	void* userSensorTask = world->enqueueTaskFcn( &b2SensorTask, sensorCount, minRange, world, world->userTaskContext );
-	world->taskCount += 1;
-	if ( userSensorTask != NULL )
+	b2StageParallelFor( world, b2_taskSensors, &b2SensorTask, sensorCount, minRange, world );
+}
+
+void b2EndSensors( b2World* world )
+{
+	int sensorCount = world->sensors.count;
+	if ( sensorCount == 0 )
 	{
-		world->finishTaskFcn( userSensorTask, world->userTaskContext );
+		return;
 	}
 
-	b2TracyCZoneNC( sensor_state, "Events", b2_colorLightSlateGray, true );
+	b2TracyCZoneNC( sensor_state, "Sensor Events", b2_colorLightSlateGray, true );
 
 	b2BitSet* bitSet = &world->sensorTaskContexts.data[0].eventBits;
 	for ( int i = 1; i < world->workerCount; ++i )
@@ -285,8 +290,8 @@ void b2OverlapSensors( b2World* world )
 			uint32_t ctz = b2CTZ64( word );
 			int sensorIndex = (int)( 64 * k + ctz );
 
-			b2Sensor* sensor = b2SensorArray_Get( &world->sensors, sensorIndex );
-			b2Shape* sensorShape = b2ShapeArray_Get( &world->shapes, sensor->shapeId );
+			b2Sensor* sensor = b2Array_Get( world->sensors, sensorIndex );
+			b2Shape* sensorShape = b2Array_Get( world->shapes, sensor->shapeId );
 			b2ShapeId sensorId = { sensor->shapeId + 1, world->worldId, sensorShape->generation };
 
 			int count1 = sensor->overlaps1.count;
@@ -311,7 +316,7 @@ void b2OverlapSensors( b2World* world )
 							.sensorShapeId = sensorId,
 							.visitorShapeId = visitorId,
 						};
-						b2SensorEndTouchEventArray_Push( &world->sensorEndEvents[world->endEventArrayIndex], event );
+						b2Array_Push( world->sensorEndEvents[world->endEventArrayIndex], event );
 						index1 += 1;
 					}
 					else if ( r1->generation > r2->generation )
@@ -319,7 +324,7 @@ void b2OverlapSensors( b2World* world )
 						// begin
 						b2ShapeId visitorId = { r2->shapeId + 1, world->worldId, r2->generation };
 						b2SensorBeginTouchEvent event = { sensorId, visitorId };
-						b2SensorBeginTouchEventArray_Push( &world->sensorBeginEvents, event );
+						b2Array_Push( world->sensorBeginEvents, event );
 						index2 += 1;
 					}
 					else
@@ -334,7 +339,7 @@ void b2OverlapSensors( b2World* world )
 					// end
 					b2ShapeId visitorId = { r1->shapeId + 1, world->worldId, r1->generation };
 					b2SensorEndTouchEvent event = { sensorId, visitorId };
-					b2SensorEndTouchEventArray_Push( &world->sensorEndEvents[world->endEventArrayIndex], event );
+					b2Array_Push( world->sensorEndEvents[world->endEventArrayIndex], event );
 					index1 += 1;
 				}
 				else
@@ -342,7 +347,7 @@ void b2OverlapSensors( b2World* world )
 					// begin
 					b2ShapeId visitorId = { r2->shapeId + 1, world->worldId, r2->generation };
 					b2SensorBeginTouchEvent event = { sensorId, visitorId };
-					b2SensorBeginTouchEventArray_Push( &world->sensorBeginEvents, event );
+					b2Array_Push( world->sensorBeginEvents, event );
 					index2 += 1;
 				}
 			}
@@ -353,7 +358,7 @@ void b2OverlapSensors( b2World* world )
 				const b2Visitor* r1 = refs1 + index1;
 				b2ShapeId visitorId = { r1->shapeId + 1, world->worldId, r1->generation };
 				b2SensorEndTouchEvent event = { sensorId, visitorId };
-				b2SensorEndTouchEventArray_Push( &world->sensorEndEvents[world->endEventArrayIndex], event );
+				b2Array_Push( world->sensorEndEvents[world->endEventArrayIndex], event );
 				index1 += 1;
 			}
 
@@ -363,7 +368,7 @@ void b2OverlapSensors( b2World* world )
 				const b2Visitor* r2 = refs2 + index2;
 				b2ShapeId visitorId = { r2->shapeId + 1, world->worldId, r2->generation };
 				b2SensorBeginTouchEvent event = { sensorId, visitorId };
-				b2SensorBeginTouchEventArray_Push( &world->sensorBeginEvents, event );
+				b2Array_Push( world->sensorBeginEvents, event );
 				index2 += 1;
 			}
 
@@ -373,12 +378,11 @@ void b2OverlapSensors( b2World* world )
 	}
 
 	b2TracyCZoneEnd( sensor_state );
-	b2TracyCZoneEnd( overlap_sensors );
 }
 
 void b2DestroySensor( b2World* world, b2Shape* sensorShape )
 {
-	b2Sensor* sensor = b2SensorArray_Get( &world->sensors, sensorShape->sensorIndex );
+	b2Sensor* sensor = b2Array_Get( world->sensors, sensorShape->sensorIndex );
 	for ( int i = 0; i < sensor->overlaps2.count; ++i )
 	{
 		b2Visitor* ref = sensor->overlaps2.data + i;
@@ -397,20 +401,20 @@ void b2DestroySensor( b2World* world, b2Shape* sensorShape )
 				},
 		};
 
-		b2SensorEndTouchEventArray_Push( world->sensorEndEvents + world->endEventArrayIndex, event );
+		b2Array_Push( world->sensorEndEvents[world->endEventArrayIndex], event );
 	}
 
 	// Destroy sensor
-	b2VisitorArray_Destroy( &sensor->hits );
-	b2VisitorArray_Destroy( &sensor->overlaps1 );
-	b2VisitorArray_Destroy( &sensor->overlaps2 );
+	b2Array_Destroy( sensor->hits );
+	b2Array_Destroy( sensor->overlaps1 );
+	b2Array_Destroy( sensor->overlaps2 );
 
-	int movedIndex = b2SensorArray_RemoveSwap( &world->sensors, sensorShape->sensorIndex );
+	int movedIndex = b2Array_RemoveSwap( world->sensors, sensorShape->sensorIndex );
 	if ( movedIndex != B2_NULL_INDEX )
 	{
 		// Fixup moved sensor
-		b2Sensor* movedSensor = b2SensorArray_Get( &world->sensors, sensorShape->sensorIndex );
-		b2Shape* otherSensorShape = b2ShapeArray_Get( &world->shapes, movedSensor->shapeId );
+		b2Sensor* movedSensor = b2Array_Get( world->sensors, sensorShape->sensorIndex );
+		b2Shape* otherSensorShape = b2Array_Get( world->shapes, movedSensor->shapeId );
 		otherSensorShape->sensorIndex = sensorShape->sensorIndex;
 	}
 }

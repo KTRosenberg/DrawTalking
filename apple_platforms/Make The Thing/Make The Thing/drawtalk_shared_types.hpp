@@ -33,6 +33,12 @@ typedef int64 sID;
 template<typename T>
 using Dynamic_Array = std::vector<T>;
 
+struct Scene_Context;
+
+struct On_Deselect_As_Drawable_Handler {
+    void (*call)(Scene_Context*, mtt::Thing_ID);
+};
+
 struct Scene_Context {
     mtt::Set_Stable<mtt::Thing_ID> selected_things;
     mtt::Thing_ID thing_selected_with_pen;
@@ -51,8 +57,20 @@ struct Scene_Context {
     
     bool long_press_this_frame = false;
     vec2 long_press_position = {};
+    
+    void (*on_unset_thing_selected_drawable)(Scene_Context* scn_ctx) = [](Scene_Context* scn_ctx) -> void {};
+    
+    mtt::Map<mtt::Thing_ID, On_Deselect_As_Drawable_Handler> thing_to_on_deselect_drawable = {};
 };
 
+static inline mtt::Thing_ID thing_selected_drawable(Scene_Context* scn_ctx)
+{
+    return scn_ctx->thing_selected_drawable;
+}
+
+void set_thing_selected_drawable(Scene_Context* scn_ctx, mtt::Thing_ID thing_id);
+
+void set_event_handler_for_thing_deselected_as_drawable(Scene_Context* scn_ctx, mtt::Thing_ID thing_id, void (*proc)(Scene_Context* scn_ctx, mtt::Thing_ID thing_id));
 }
 
 struct DT_Rule_Query {

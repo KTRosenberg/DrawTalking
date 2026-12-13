@@ -9,7 +9,7 @@
 #ifndef user_testing_h
 #define user_testing_h
 
-#define MTT_USER_TEST_LOG_ENABLE (1)
+#define MTT_USER_TEST_LOG_ENABLE (0)
 
 enum MTT_USER_TEST_LOG_LABEL : uint64 {
     MTT_USER_TEST_LOG_LABEL_INPUT_ALWAYS = 0,

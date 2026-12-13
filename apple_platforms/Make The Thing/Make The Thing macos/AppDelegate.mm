@@ -26,6 +26,12 @@
     
 }
 
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    NSArray<NSWindow*>* windows = [[NSApplication sharedApplication] windows];
+                
+    return NSTerminateNow;
+}
+
 - (void)applicationWillTerminate:(NSNotification *)aNotification {
 //    NSWindow
 //    SD_Renderer_Metal_Backend* renderer = (SD_Renderer_Metal_Backend*)[[self window] delegate];

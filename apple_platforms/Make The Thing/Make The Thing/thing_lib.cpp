@@ -960,7 +960,13 @@ MTT_DEFINE_LOGIC_PROCEDURE(move)
                             dir = vec3(1.0f, 0.0f, 0.0f);
                         } else if (dir_sel == ARG_dir_none) {
                             //dir = vec3(0.0f, 0.0f, 0.0f);
-                            return LOGIC_PROCEDURE_RETURN_STATUS_TYPE_DONE_SHOULD_TERMINATE;
+                            float32 t_sec = (float32)mtt_time_seconds();
+                            float32 random_factor = stb_perlin_noise3_wrap_nonpow2(t_sec, t_sec, 0.0f, 1024 * 4, 1024 * 4, 0, 0) * 4;
+                            float32 random_x_dir = (float32)(MTT_Random_Float64_value() - 0.5);
+                            float32 random_y_dir = (float32)(MTT_Random_Float64_value() - 0.5);
+                            
+                            dir.x = random_x_dir * random_factor * 4;
+                            dir.y = random_y_dir * random_factor * 4;
                         }
                         
                         float32 prev_sign = m::sign(V->x);
@@ -1030,7 +1036,7 @@ MTT_DEFINE_LOGIC_PROCEDURE(move)
                     }
                     
                 } else {
-                    return LOGIC_PROCEDURE_RETURN_STATUS_TYPE_DONE_SHOULD_TERMINATE;
+                    return LOGIC_PROCEDURE_RETURN_STATUS_TYPE_ERROR;
                 }
                 
                 break;

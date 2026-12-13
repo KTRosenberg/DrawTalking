@@ -67,7 +67,7 @@ UIViewController <ARSessionDelegate, UIPencilInteractionDelegate> {
 
 - (void) presentWebBrowser:(NSURL*)url;
 
-- (ARSession*) ARSession_get;
+- (ARSession* _Nullable) ARSession_get;
 
 - (BOOL) ARKit_load;
 - (void) ARKit_unload;
@@ -115,12 +115,8 @@ NSViewController {
 
 - (void) deinit;
 
-- (void) exitWebBrowser:(id)sender;
 
-- (void) presentWebBrowser:(NSURL*)url;
 
-//- (NSString*) get_debug_visualization;
-- (void) share:(id)sender;
 
 @end
 

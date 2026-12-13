@@ -7,6 +7,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import <netinet/tcp.h>
 #import "TCP_Client.h"
 #import "extension_server.h"
 #import "Make_The_Thing-Swift.h"
@@ -18,49 +19,6 @@ struct Message_Subscriber_Info {
     void (*handler)(void*, void*);
     void* ctx;
 };
-
-//enum MSG_RECV_TYPE {
-//    MSG_RECV_TYPE_UNKNOWN = 0,
-//    MSG_RECV_TYPE_NLF = 1,
-//    MSG_RECV_TYPE_NLH = 2,
-//    MSG_RECV_TYPE_SYN = 3,
-//    MSG_RECV_TYPE_LDF = 4,
-//    MSG_RECV_TYPE_DYL = 5,
-//};
-//
-//struct Compare_NSString {
-//    bool operator()(NSString* lhs, NSString* rhs) const {
-//        if (rhs != nil)
-//            return (lhs == nil) || ([lhs compare: rhs] == NSOrderedAscending);
-//        else
-//            return false;
-//    }
-//    
-//    bool operator()(NSString* lhs, NSString* rhs) {
-//        if (rhs != nil)
-//            return (lhs == nil) || ([lhs compare: rhs] == NSOrderedAscending);
-//        else
-//            return false;
-//    }
-//};
-//
-//static const robin_hood::unordered_flat_map<NSString*, MSG_RECV_TYPE, robin_hood::hash<NSString*>, Compare_NSString> msg_map = {
-//    {@"nlf:", MSG_RECV_TYPE_NLF},
-//    {@"nlh:", MSG_RECV_TYPE_NLH},
-//    {@"syn:", MSG_RECV_TYPE_SYN},
-//    {@"ldf:", MSG_RECV_TYPE_LDF},
-//    {@"dyl:", MSG_RECV_TYPE_DYL}
-//};
-//
-//MSG_RECV_TYPE msg_match(NSString* msg)
-//{
-//    auto find = msg_map.find(msg);
-//    if (find == msg_map.end()) {
-//        return MSG_RECV_TYPE_UNKNOWN;
-//    } else {
-//        return find->second;
-//    }
-//}
 
 static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main", "net"), .buf = new mtt::String()};
 
@@ -78,7 +36,7 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
 @implementation TCP_Client
 
 - (void)load:(NSString* _Nonnull) message {
-    NSData* data_send = [[@"LOAD" stringByAppendingString: message] dataUsingEncoding:NSUTF8StringEncoding];
+    NSData* data_send = [[@"LOAD" stringByAppendingFormat:@"%@" TCP_CLIENT_MESSAGE_END_DELIMITER, message] dataUsingEncoding:NSUTF8StringEncoding];
     [self->async_socket writeData:data_send withTimeout:-1 tag:0];
 }
 
@@ -99,15 +57,28 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
     
     MTT_log_debugl(&tcp_client_logger, "socket:didConnectToHost:%{public}@ port:%hu", host, port);
     
-#if MTT_PLATFORM != MTT_PLATFORM_TYPE_MACOS_DESKTOP
+
     [sock performBlock:^{
+#if MTT_PLATFORM != MTT_PLATFORM_TYPE_MACOS_DESKTOP
         if ([sock enableBackgroundingOnSocket]) {
             MTT_log_debugl(&tcp_client_logger, "%{public}s\n", "Enabled backgrounding on socket");
         } else {
             MTT_log_debugl(&tcp_client_logger, "%{public}s\n", "Enabling backgrounding failed!");
         }
-    }];
 #endif
+        auto fd = [self->async_socket socket6FD];
+        if (fd == -1) {
+            fd = [self->async_socket socket4FD];
+        }
+        
+        if (fd != -1) {
+            auto no_delay = 1;
+            if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &no_delay, sizeof(no_delay)) == -1) {
+                MTT_log_debugl(&tcp_client_logger, "TCP_NODELAY couldn't be enabled %{public}s\n", strerror(errno));
+            }
+        }
+
+    }];
     
     self->host = host;
     self->port = port;
@@ -119,8 +90,22 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
 
             handler->on_reset((void*)handler);
         }
+        
+        auto& subs = message_subscribers["reconnect"];
+        for (auto i = subs.begin(); i != subs.end(); ++i) {
+            Message_Subscriber_Info* info = &(*i);
+            
+            (info->handler)(info->ctx, nullptr);
+        }
     } else {
         self->first_launch = NO;
+        
+        auto& subs = message_subscribers["connect-first-time"];
+        for (auto i = subs.begin(); i != subs.end(); ++i) {
+            Message_Subscriber_Info* info = &(*i);
+            
+            (info->handler)(info->ctx, nullptr);
+        }
     }
     
 //    NSData* data = [@"Hello from the client!\n" dataUsingEncoding:NSUTF8StringEncoding];
@@ -144,14 +129,46 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
 
 - (void)socket:(GCDAsyncSocket *)sock didReadData:(NSData *)data withTag:(long)tag {
     @autoreleasepool {
-        NSString* cmd = [[NSString alloc] initWithBytes:data.bytes length:4 encoding:NSUTF8StringEncoding];
+        static constexpr const int CMD_LENGTH = 4;
         
         //NSLog(@"socket:didReadData:withTag: command: %@\n", cmd);
-        NSData* data_send = [[@"PING" stringByAppendingFormat:@"%llu", self->self_id] dataUsingEncoding:NSUTF8StringEncoding];
+        static NSData* data_send = [@"PING" TCP_CLIENT_MESSAGE_END_DELIMITER dataUsingEncoding:NSUTF8StringEncoding];
         [sock writeData:data_send withTimeout:-1 tag:0];
         
+        #define STR_4_BYTES_TO_INT_32_(s) \
+            ((uint32) s[0]) | \
+            (((uint32) s[1]) << 8) | \
+            (((uint32) s[2]) << 16) | \
+            (((uint32) s[3]) << 24)
         
-        if ([cmd isEqualToString:@"nlf:"]) {
+        enum MSG_RECV_TYPE : uint32 {
+            MSG_RECV_TYPE_UNKNOWN = 0,
+            MSG_RECV_TYPE_PONG = STR_4_BYTES_TO_INT_32_("PONG"),
+            // nlf:
+            MSG_RECV_TYPE_nlf = STR_4_BYTES_TO_INT_32_("nlf:"),
+            // nlh:
+            MSG_RECV_TYPE_nlh = STR_4_BYTES_TO_INT_32_("nlh:"),
+            // syn:
+            MSG_RECV_TYPE_syn = STR_4_BYTES_TO_INT_32_("syn:"),
+            // ldf:
+            MSG_RECV_TYPE_ldf = STR_4_BYTES_TO_INT_32_("ldf:"),
+            // dyl:
+            MSG_RECV_TYPE_dyl = STR_4_BYTES_TO_INT_32_("dyl:"),
+            // EXFR
+            MSG_RECV_TYPE_EXFR = STR_4_BYTES_TO_INT_32_("EXFR"),
+            // exU:
+            MSG_RECV_TYPE_exU = STR_4_BYTES_TO_INT_32_("exU:"),
+        };
+        
+        #undef STR_4_BYTES_TO_INT_32_
+        
+        // convert 4-byte string to 4-byte int enum for switch-case look-up
+        MSG_RECV_TYPE cmd = MSG_RECV_TYPE_UNKNOWN;
+        memcpy(&cmd, data.bytes, CMD_LENGTH);
+        
+        switch (cmd) {
+        case MSG_RECV_TYPE_nlf: {
+        
             //MTT_print("%s\n", "received nlp command");
             
             NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
@@ -171,7 +188,7 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
             //                NSLog(@"position %lu length %lu\n", (unsigned long)modification_count_range.location, (unsigned long)modification_count_range.length);
             //            }
             
-            usize ID                 = [[from_data substringWithRange:NSMakeRange(4, ID_range.location - 1)] intValue];
+            usize ID                 = [[from_data substringWithRange:NSMakeRange(CMD_LENGTH, ID_range.location - 1)] intValue];
             usize modification_count = [[from_data substringWithRange:NSMakeRange(ID_range.location + 1, modification_count_range.location - ID_range.location - 1)] intValue];
             NSString* msg = [from_data substringWithRange:NSMakeRange(modification_count_range.location + 1, from_data.length - modification_count_range.location - 1)];
             
@@ -186,8 +203,9 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
                 
                 handler->handler((void*)handler, (__bridge void*)final_data, final_data.length, mtt_time_seconds(), ID, modification_count, 1, {});
             }
+            break;
         }
-        else if ([cmd isEqualToString:@"nlh:"]) {
+        case MSG_RECV_TYPE_nlh: {
             //MTT_print("%s\n", "received nlp command");
             
             NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
@@ -207,7 +225,7 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
             //                NSLog(@"position %lu length %lu\n", (unsigned long)modification_count_range.location, (unsigned long)modification_count_range.length);
             //            }
             
-            usize ID                 = [[from_data substringWithRange:NSMakeRange(4, ID_range.location - 1)] intValue];
+            usize ID                 = [[from_data substringWithRange:NSMakeRange(CMD_LENGTH, ID_range.location - 1)] intValue];
             usize modification_count = [[from_data substringWithRange:NSMakeRange(ID_range.location + 1, modification_count_range.location - ID_range.location - 1)] intValue];
             NSString* msg = [from_data substringWithRange:NSMakeRange(modification_count_range.location + 1, from_data.length - modification_count_range.location - 1)];
             
@@ -223,8 +241,9 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
                 
                 handler->handler((void*)handler, (__bridge void*)final_data, final_data.length, mtt_time_seconds(), ID, modification_count, 0, {});
             }
+            break;
         }
-        else if ([cmd isEqualToString:@"syn:"]) {
+        case MSG_RECV_TYPE_syn: {
             NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
             
             
@@ -242,7 +261,7 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
             //                NSLog(@"position %lu length %lu\n", (unsigned long)modification_count_range.location, (unsigned long)modification_count_range.length);
             //            }
             
-            usize ID                 = [[from_data substringWithRange:NSMakeRange(4, ID_range.location - 1)] intValue];
+            usize ID                 = [[from_data substringWithRange:NSMakeRange(CMD_LENGTH, ID_range.location - 1)] intValue];
             //        usize
             [[from_data substringWithRange:NSMakeRange(ID_range.location + 1, modification_count_range.location - ID_range.location - 1)] intValue];
             NSString* msg = [from_data substringWithRange:NSMakeRange(modification_count_range.location + 1, from_data.length - modification_count_range.location - 1)];
@@ -250,12 +269,13 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
             if (self->on_query_result != nil) {
                 self->on_query_result(self, (__bridge void*)msg, ID);
             }
+            break;
         }
-        else if ([cmd isEqualToString:@"ldf:"]) {
+        case MSG_RECV_TYPE_ldf: {
             NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
             
             NSRange path_range = [from_data rangeOfString:@"|"];
-            NSString* path = [from_data substringWithRange:NSMakeRange(4, path_range.location - 4)];
+            NSString* path = [from_data substringWithRange:NSMakeRange(CMD_LENGTH, path_range.location - CMD_LENGTH)];
             NSString* msg = [from_data substringFromIndex:path_range.location + 1];
             //
             //        NSString* msg = [from_data substringWithRange:NSMakeRange(modification_count_range.location + 1, from_data.length - modification_count_range.location - 1)];
@@ -267,11 +287,11 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
             if (on_load != nil) {
                 self->on_load(self, (__bridge void*)path, (__bridge void*)msg);
             }
-            
+            break;
         }
-        else if ([cmd isEqualToString:@"dyl:"]) {
+        case MSG_RECV_TYPE_dyl: {
             NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
-            NSString* msg = [from_data substringFromIndex:4];
+            NSString* msg = [from_data substringFromIndex:CMD_LENGTH];
             mtt::String msg_str = mtt::String([msg cStringUsingEncoding:NSUTF8StringEncoding]);
             msg_str = msg_str.substr(0, msg_str.size() - 2);
             auto& subs = message_subscribers["dyl"];
@@ -280,14 +300,39 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
                 
                 (info->handler)(info->ctx, (void*)&msg_str);
             }
+            break;
         }
-        else if ([cmd isEqualToString:@"EXFR"]) {
+        case MSG_RECV_TYPE_EXFR: {
             NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
             //NSLog(@"EXFR: %@\n", from_data);
-            NSString* msg = [from_data substringFromIndex:4];
+            NSString* msg = [from_data substringFromIndex:CMD_LENGTH];
             mtt::String msg_str = mtt::String([msg cStringUsingEncoding:NSUTF8StringEncoding]);
             
             self->on_message((void*)&msg_str, msg_str.size(), (void*)self->on_message_ctx);
+            break;
+        }
+        case MSG_RECV_TYPE_exU: {
+            NSString* from_data = [[NSString alloc] initWithBytes:data.bytes length:data.length encoding:NSUTF8StringEncoding];
+            //NSLog(@"EXFR: %@\n", from_data);
+            NSString* msg = [from_data substringFromIndex:CMD_LENGTH];
+            mtt::String msg_str = mtt::String([msg cStringUsingEncoding:NSUTF8StringEncoding]);
+            
+            msg_str = msg_str.substr(0, msg_str.size() - 2);
+
+            auto& subs = self->message_subscribers["exU:"];
+            for (auto i = subs.begin(); i != subs.end(); ++i) {
+                Message_Subscriber_Info* info = &(*i);
+                
+                (info->handler)(info->ctx, (void*)&msg_str);
+            }
+            break;
+        }
+        case MSG_RECV_TYPE_PONG: {
+            break;
+        }
+        case MSG_RECV_TYPE_UNKNOWN: {
+            break;
+        }
         }
     }
 }
@@ -302,12 +347,13 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
 
 }
 
--(void)reconnect:(NSTimer *)timer {
+-(void)connect {
     NSError *error = nil;
     
     //NSLog(@"Trying to connect to host=[%@]\n", self->host);
     [async_socket connectToHost:self->host onPort:self->port error:&error];
     if (error != nil) {
+        MTT_log_debugl(&tcp_client_logger, "connectToHost Error: \"%{public}@\"", error);
         if ([self->timer isValid]) {
             [self->timer invalidate];
         }
@@ -315,7 +361,27 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
         
         [self socketDidDisconnect:self->async_socket withError:error];
     } else {
+        if ([self->timer isValid]) {
+            [self->timer invalidate];
+        }
+        self->timer = nil;
+    }
+}
+
+-(void)reconnect:(NSTimer *)timer {
+    NSError *error = nil;
+    //static bool reconnectAttempted = false;
+    //NSLog(@"Trying to connect to host=[%@]\n", self->host);
+    [async_socket connectToHost:self->host onPort:self->port error:&error];
+    if (error != nil) {
+        MTT_log_debugl(&tcp_client_logger, "connectToHost Error: \"%{public}@\"", error);
+        if ([self->timer isValid]) {
+            [self->timer invalidate];
+        }
+        self->timer = nil;
         
+        [self socketDidDisconnect:self->async_socket withError:error];
+    } else {
         if ([self->timer isValid]) {
             [self->timer invalidate];
         }
@@ -380,12 +446,23 @@ static inline MTT_Logger tcp_client_logger = {.logger = os_log_create("mtt.main"
 
 @end
 
-void subscribe_message_platform(const mtt::String& message_name, void (*handler)(void*, void*), void* ctx)
+void subscribe_message_platform(int channel, const mtt::String& message_name, void (*handler)(void*, void*), void* ctx)
 {
     MTT_Core* core = (MTT_Core*)ctx;
     MTT_Core_Platform* core_platform = (MTT_Core_Platform*)core->core_platform;
-    TCP_Client* client = core_platform->net_client;
-    [client subscribe_message:message_name withHandler:handler andContext:ctx];
+    
+    switch (channel) {
+    case DRAWTALK_SERVER_PARALLEL_COMMAND_INDEX_DEFAULT: {
+        TCP_Client* client = core_platform->net_client;
+        [client subscribe_message:message_name withHandler:handler andContext:ctx];
+        break;
+    }
+    case DRAWTALK_SERVER_PARALLEL_COMMAND_INDEX_QUICK_COMMAND: {
+        TCP_Client* client = core_platform->net_client_msgs;
+        [client subscribe_message:message_name withHandler:handler andContext:ctx];
+        break;
+    }
+    }
 }
 
 void set_net_message_handler(void (*handler)(void*, usize, void*), void* ctx)
@@ -398,11 +475,23 @@ void set_net_message_handler(void (*handler)(void*, usize, void*), void* ctx)
 
 void net_write(void* bytes, usize length) 
 {
-    NSData* data = [NSData dataWithBytes:bytes length:(NSUInteger)length];
+    NSMutableData* data = [NSMutableData dataWithBytes:bytes length:(NSUInteger)length];
+    static constexpr const uint8 END_DELIMITER = TCP_CLIENT_MESSAGE_END_DELIMITER_AS_BYTE;
+    [data appendBytes:&END_DELIMITER length:1];
+    
     MTT_Core* core = mtt_core_ctx();
     MTT_Core_Platform* core_platform = (MTT_Core_Platform*)core->core_platform;
     TCP_Client* client = core_platform->net_client_msgs;
     
     [client write:data withTag:-1];
+}
+
+void net_clients_connect(void)
+{
+    MTT_Core* core = mtt_core_ctx();
+    MTT_Core_Platform* core_platform = (MTT_Core_Platform*)core->core_platform;
+    
+    [core_platform->net_client connect];
+    [core_platform->net_client_msgs connect];
 }
 

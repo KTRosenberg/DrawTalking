@@ -226,10 +226,17 @@ struct nth<1, SD_vec2> {
 
 #endif
 
-// MARK: IOS IMPLEMENTATION
+// MARK: IOS / MACOS IMPLEMENTATION
+
+#if defined(SD_IMPLEMENTATION_IOS) || defined(SD_IMPLEMENTATION_MACOS)
 
 #ifdef SD_IMPLEMENTATION_IOS
 #undef SD_IMPLEMENTATION_IOS
+
+#elifdef SD_IMPLEMENTATION_MACOS
+#undef SD_IMPLEMENTATION_MACOS
+
+#endif
 
 Platform_View* backing_view;
 

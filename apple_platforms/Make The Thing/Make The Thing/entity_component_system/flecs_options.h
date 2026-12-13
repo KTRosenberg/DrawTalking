@@ -21,13 +21,13 @@
 #define MTT_Q_VAR_PREFIX "$"
 #define MTT_Q_VAR_PREFIX_CH '$'
 #define MTT_Q_VAR_L(VAR_) "$" VAR_
-#define MTT_Q_VAR_S(VAR_) std::string("$" + VAR_)
+#define MTT_Q_VAR_S(VAR_) mtt::String("$" + VAR_)
 #else
 #define MTT_Q_VAR_NOT "!"
 #define MTT_Q_VAR_PREFIX "_"
 #define MTT_Q_VAR_PREFIX_CH '_'
 #define MTT_Q_VAR_L(VAR_) "_" VAR_
-#define MTT_Q_VAR_S(VAR_) std::string("_" + VAR_)
+#define MTT_Q_VAR_S(VAR_) mtt::String("_" + VAR_)
 #endif
 
 

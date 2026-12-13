@@ -96,7 +96,7 @@ vertex RasterizerData vertexShader(Vertex vert [[stage_in]],
     float2 initial_pos = vert.pos;
     out.ftcoord = vert.tcoord;
     
-    float3 pos3d = (semishared_uniforms->viewMatrix * instance_uniforms->modelMatrix * float4(vert.pos, 0, 1)).xyz;
+    float3 pos3d = (semishared_uniforms->viewMatrix * (instance_uniforms->modelMatrix * float4(vert.pos, 0, 1))).xyz;
     
     vert.pos = pos3d.xy;
     out.fpos = initial_pos;

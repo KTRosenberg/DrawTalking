@@ -144,7 +144,6 @@
 
 #include "color.hpp"
 
-#include "clipper2/clipper_types.h"
 #include "clipper2/clipper.h"
 //#include "clipper.hpp"
 #include "earcut.hpp"

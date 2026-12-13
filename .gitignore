@@ -12,12 +12,11 @@
 */neuralcoref
 */coreferee
 */env
-*/coreferee_container
+*/coreferee_container/*
+*/coreferee_container.tar.gz
 */envold
 *.swp
 *.svg
-*.gz
-*.tar.gz
 *.pcl
 *.class
 serverside_common/log/log.txt
@@ -43,3 +42,10 @@ xcuserdata/
 !*.xcworkspace/contents.xcworkspacedata
 /*.gcno
 apple_platforms/Make\ The\ Thing/version.hpp
+*.p12
+*en_core_web_lg-3.1.0.tar.gz
+*en_core_web_trf-3.1.0.tar.gz
+.python-version
+uv.lock
+pyproject.toml
+.prettierrc

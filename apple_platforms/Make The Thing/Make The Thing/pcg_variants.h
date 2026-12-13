@@ -157,7 +157,16 @@ inline uint16_t pcg_output_xsh_rr_32_16(uint32_t state)
 
 inline uint32_t pcg_output_xsh_rr_64_32(uint64_t state)
 {
+#if __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wshorten-64-to-32"
+#endif
+    
     return pcg_rotr_32(((state >> 18u) ^ state) >> 27u, state >> 59u);
+
+#if __clang__
+#pragma clang diagnostic pop
+#endif
 }
 
 #if PCG_HAS_128BIT_OPS
@@ -2158,13 +2167,13 @@ typedef struct pcg_state_setseq_128   pcg128i_random_t;
 #define pcg128i_advance_r             pcg_setseq_128_advance_r
 #endif
 
-extern uint32_t pcg32_random();
+extern uint32_t pcg32_random(void);
 extern uint32_t pcg32_boundedrand(uint32_t bound);
 extern void     pcg32_srandom(uint64_t seed, uint64_t seq);
 extern void     pcg32_advance(uint64_t delta);
 
 #if PCG_HAS_128BIT_OPS
-extern uint64_t pcg64_random();
+extern uint64_t pcg64_random(void);
 extern uint64_t pcg64_boundedrand(uint64_t bound);
 extern void     pcg64_srandom(pcg128_t seed, pcg128_t seq);
 extern void     pcg64_advance(pcg128_t delta);

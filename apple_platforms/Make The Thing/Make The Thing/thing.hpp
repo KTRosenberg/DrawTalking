@@ -4251,27 +4251,42 @@ static inline Priority_Layer Priority_Layer_default(void)
 }
 
 typedef enum EXTERNAL_THING_FLAG {
-    EXTERNAL_THING_FLAG_UPDATE_PUSH = (1 << 0),
-    EXTERNAL_THING_FLAG_UPDATE_PULL = (1 << 0),
-    EXTERNAL_THINGFLAG_UPDATE_PUSH_PULL = EXTERNAL_THING_FLAG_UPDATE_PUSH | EXTERNAL_THING_FLAG_UPDATE_PULL,
+    EXTERNAL_THING_FLAG_NONE = 0,
 } EXTERNAL_THING_FLAG;
+
+typedef mtt::String External_Thing_ID;
 struct External_Thing {
     mtt::Thing_ID id = mtt::Thing_ID_INVALID;
-    // push or pull updates
-    EXTERNAL_THING_FLAG flags = EXTERNAL_THING_FLAG_UPDATE_PUSH;
+    mtt::External_Thing_ID external_id = "";
+    
+    usize prev_drawable_count = 0;
+    
+    EXTERNAL_THING_FLAG flags = EXTERNAL_THING_FLAG_NONE;
 };
 
 struct External_World {
-    mtt::Thing_ID id = 1;
-    mtt::Map<mtt::Thing_ID, External_Thing> mappings;
+    bool connection_established = false;
+    mtt::Map<mtt::External_Thing_ID, External_Thing> external_thing_ID_to_external_thing = {};
+    mtt::Map<mtt::Thing_ID, mtt::External_Thing_ID> local_thing_ID_to_external_thing_ID = {};
+    
+    mtt::String str_buf = {};
+    usize str_buf_size_reserve = 2048;
 };
 
+bool External_World_external_thing_try_get_from_external_ID(External_World* ext_world, mtt::External_Thing_ID external_ID, External_Thing** out);
+bool External_World_external_ID_try_get_from_local_ID(External_World* ext_world, mtt::Thing_ID local_ID, mtt::External_Thing_ID** out);
+bool External_World_external_thing_try_get_from_local_ID(External_World* ext_world, mtt::Thing_ID local_ID, External_Thing** out);
+void External_World_external_thing_set_local_mapping(External_World* ext_world, mtt::Thing_ID local_thing_ID, mtt::External_Thing_ID external_thing_ID, External_Thing** out);
+mtt::Thing_ID External_World_external_thing_destroy(mtt::World* world, External_World* ext_world, mtt::External_Thing_ID external_thing_ID);
+
 External_World* curr_external_world(mtt::World* world);
+mtt::External_Thing_ID str_to_external_thing_id(const char * str, char** endptr, char end_delimiter);
 void set_curr_external_world_id(mtt::World* world, usize id);
-External_Thing* External_Thing_map(mtt::External_World* world, mtt::Thing* thing);
-void External_World_reset(mtt::External_World* world);
-External_Mappings* External_World_mappings(mtt::External_World* ext_world);
 bool External_Thing_flags_are_set(mtt::External_Thing* thing, mtt::EXTERNAL_THING_FLAG flags);
+
+bool External_World_connection_established(External_World* ext_world);
+
+void External_World_connection_established_update(External_World* ext_world, bool status);
 
 struct To_Clear {
     mtt::Thing_ID thing_id = mtt::Thing_ID_INVALID;
@@ -5956,6 +5971,24 @@ void Thing_overwrite_root_representation(Thing* dst, Thing* src);
 
 void Thing_set_activate_colliders(mtt::Thing* thing);
 void Thing_deactivate_colliders(mtt::Thing* thing);
+
+typedef enum THING_FRAME_EVENT {
+    THING_FRAME_EVENT_MAKE                = (usize)0,
+    THING_FRAME_EVENT_EDIT_REPRESENTATION = (usize)1,
+    THING_FRAME_EVENT_DESTROY             = (usize)2,
+} THING_FRAME_EVENT;
+
+struct Thing_Frame_Event {
+    THING_FRAME_EVENT type;
+    uint64 ID;
+};
+
+void Thing_frame_event(mtt::World* world, const Thing_Frame_Event& event);
+
+const mtt::Dynamic_Array<mtt::Thing_Frame_Event>& Thing_frame_events_all(void);
+
+void Thing_frame_events_debug_log(mtt::World* world);
+
 }
 
 #endif /* thing_hpp */

@@ -389,7 +389,7 @@ public typealias ResultHandler = (_ result: String, _ user_data: UnsafeRawPointe
             self.isInit = true
 #if os(macOS)
 #else
-            try audioSession.setCategory(.playAndRecord, mode: .default)
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 #endif
             

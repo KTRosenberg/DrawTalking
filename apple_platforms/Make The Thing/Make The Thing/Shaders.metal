@@ -265,11 +265,9 @@ vertex FRAGMENT_Polygon_Color vertex_polygon_color(uint vid [[vertex_id]],
 {
     FRAGMENT_Polygon_Color out;
     
-    out.position   = semishared_uniforms.projection_matrix *
-    semishared_uniforms.view_matrix *
-    entity_uniforms[entity_index].model_matrix *
-                     //in.position;
-    vertex_list[vid].position;
+    out.position = semishared_uniforms.projection_matrix * (semishared_uniforms.view_matrix *
+                                                            (entity_uniforms[entity_index].model_matrix * vertex_list[vid].position)
+                                                            );
     
     out.v_position = out.position;
     out.v_position.x *= shared_uniforms.aspect_ratio;
@@ -329,11 +327,10 @@ vertex FRAGMENT_Polygon_Color vertex_polygon_color_texture(uint vid [[vertex_id]
 {
     FRAGMENT_Polygon_Color out;
     
-    out.position   = semishared_uniforms.projection_matrix *
-    semishared_uniforms.view_matrix *
-    entity_uniforms[entity_index].model_matrix *
-    //in.position;
-    vertex_list[vid].position;
+    out.position = semishared_uniforms.projection_matrix * (
+                                                            semishared_uniforms.view_matrix *
+                                                            (entity_uniforms[entity_index].model_matrix * vertex_list[vid].position)
+                                                            );
     
     out.v_position = out.position;
     out.v_position.x *= shared_uniforms.aspect_ratio;

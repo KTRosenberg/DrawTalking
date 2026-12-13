@@ -10,14 +10,6 @@
 
 namespace color {
 
-#if MTT_COLOR_LIGHT_MODE
-vec4 BG_COLOR  = WHITE;
-vec4 PEN_COLOR = BLACK;
-#else
-vec4 BG_COLOR  = BLACK;
-vec4 PEN_COLOR = WHITE;
-#endif
-
 const vec4 make_with_alpha(vec4 rgba, float32 alpha)
 {
     return vec4(rgba.r, rgba.g, rgba.b, alpha);

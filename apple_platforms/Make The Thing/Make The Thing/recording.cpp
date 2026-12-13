@@ -221,8 +221,8 @@ mtt::Thing* Selection_Recorder_get_next_Thing(Selection_Recording* s, usize* idx
                 *idx = off;
                 return thing;
             }
-            ++it;
-            off += 1;
+//            ++it;
+//            off += 1;
         }
     }
     
@@ -459,6 +459,9 @@ void Selection_Recorder_clear_location_selections(Selection_Recording* s)
 
 void record_selection(DrawTalk* dt, mtt::Thing_ID thing_id, uint64 mtt_time, float64 sys_timestamp, UI_Event* event)
 {
+#ifndef NDEBUG
+    ASSERT_MSG(thing_id != mtt::Thing_ID_INVALID, "Cannot record selection of Thing with invalid ID\n");
+#endif
     if (!dt::Selection_Recording_is_enabled()) {
         return;
     }

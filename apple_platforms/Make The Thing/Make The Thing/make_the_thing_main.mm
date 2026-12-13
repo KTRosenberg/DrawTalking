@@ -9,21 +9,9 @@
 
 #include "make_the_thing_main.h"
 #include "Make_The_Thing-Swift.h"
-//#define SOKOL_METAL
-//#define SOLOL_IMPL
-//#include "sokol_gfx.h"
 
 #define MTT_IMPLEMENTATION
 #include "make_the_thing.h"
-
-//#include "stratadraw_platform.h"
-
-//#include "c_library.h"
-//#define DR_WAV_IMPLEMENTATION
-
-//#include "audio/miniaudio/extras/dr_wav.h"
-//#include "audio/miniaudio/extras/dr_flac.h"
-//#include "audio/miniaudio/extras/dr_mp3.h"
 
 #include "audio/miniaudio/miniaudio.h"
 
@@ -59,7 +47,7 @@ Speech_BlockCallbackType speech_recognition_callback = ^BOOL(NSString* _Nonnull 
 // MARK:- speech handlers
 bool handle_speech_hypothesis(void* handler, void* data, usize record_id, usize modification_count, float64 time_seconds, float64 time_difference);
 void handle_speech_result(void* handler, void* data, usize record_id, usize modification_count, float64 time_seconds);
-// TODO: this is a global scope hack
+// clients global to this file only
 TCP_Client* client;
 TCP_Client* client_msgs;
 
@@ -127,7 +115,7 @@ bool handle_speech_hypothesis(void* handler, void* data, usize record_id, usize 
             Speech_push_event(sr_handler->speech_info, &ev);
             
 
-            NSString* text_msg = [MESSAGE_SPEECH_HYPOTHESIS stringByAppendingFormat:@"%llu&%llu:%@|", record_id, modification_count, text_data];
+            NSString* text_msg = [MESSAGE_SPEECH_HYPOTHESIS stringByAppendingFormat:@"%llu&%llu:%@" TCP_CLIENT_MESSAGE_END_DELIMITER , record_id, modification_count, text_data];
             [client write:[text_msg dataUsingEncoding:NSUTF8StringEncoding] withTag:record_id];
         }
     } else {
@@ -181,7 +169,7 @@ bool handle_speech_hypothesis(void* handler, void* data, usize record_id, usize 
         Speech_push_event(sr_handler->speech_info, &ev);
         
         {
-            NSString* text_msg = [MESSAGE_SPEECH_HYPOTHESIS stringByAppendingFormat:@"%llu&%llu:%@|", record_id, modification_count, text_data];
+            NSString* text_msg = [MESSAGE_SPEECH_HYPOTHESIS stringByAppendingFormat:@"%llu&%llu:%@" TCP_CLIENT_MESSAGE_END_DELIMITER, record_id, modification_count, text_data];
             [client write:[text_msg dataUsingEncoding:NSUTF8StringEncoding] withTag:record_id];
         }
     }
@@ -228,7 +216,7 @@ void handle_speech_result_manual(mtt::String msg, Speech_Recognition_Handler* sr
 //        Speech_push_event(sr_handler->speech_info, &ev);
 //
 //
-//        NSString* text_msg = [MESSAGE_SPEECH_RESULT stringByAppendingFormat:@"%llu&%llu:%@|", record_id, info.text_info->modification_count, [NSString stringWithUTF8String:msg.c_str()]];
+//        NSString* text_msg = [MESSAGE_SPEECH_RESULT stringByAppendingFormat:@"%llu&%llu:%@" TCP_CLIENT_MESSAGE_END_DELIMITER, record_id, info.text_info->modification_count, [NSString stringWithUTF8String:msg.c_str()]];
 //        [client write:[text_msg dataUsingEncoding:NSUTF8StringEncoding] withTag:record_id];
 //
 //        SPEECH_DEBUG_PRINT("%s [%s]\n", __func__, [text_data cStringUsingEncoding:NSUTF8StringEncoding]);
@@ -284,7 +272,7 @@ void handle_speech_result(void* handler, void* data, usize record_id, usize modi
         Speech_push_event(sr_handler->speech_info, &ev);
         
 
-        NSString* text_msg = [MESSAGE_SPEECH_RESULT stringByAppendingFormat:@"%llu&%llu:%@|", record_id, modification_count, text_data];
+        NSString* text_msg = [MESSAGE_SPEECH_RESULT stringByAppendingFormat:@"%llu&%llu:%@" TCP_CLIENT_MESSAGE_END_DELIMITER, record_id, modification_count, text_data];
         [client write:[text_msg dataUsingEncoding:NSUTF8StringEncoding] withTag:record_id];
 
         SPEECH_DEBUG_PRINT("%s [%s]\n", __func__, [text_data cStringUsingEncoding:NSUTF8StringEncoding]);
@@ -320,7 +308,7 @@ void MAIN_process_text_as_input(Speech_Info* speech_info, const mtt::String& tex
 
         Speech_push_event(sr_handler->speech_info, &ev);
 
-        NSString* text_msg = [MESSAGE_SPEECH_RESULT stringByAppendingFormat:@"%llu&%llu:%@|", record_id, modification_count, text_data];
+        NSString* text_msg = [MESSAGE_SPEECH_RESULT stringByAppendingFormat:@"%llu&%llu:%@" TCP_CLIENT_MESSAGE_END_DELIMITER, record_id, modification_count, text_data];
         
         [client write:[text_msg dataUsingEncoding:NSUTF8StringEncoding] withTag:record_id];
         
@@ -744,7 +732,7 @@ void MTT_main(MTT_Core_Platform* core_platform, const void* config)
         @autoreleasepool {
             
             NSString* plat_key = [NSString stringWithCString:message.c_str() encoding:[NSString defaultCStringEncoding]];
-            NSString* msg = [@"SYNQ" stringByAppendingFormat:@"%llu&%@", ID_to_send, plat_key];
+            NSString* msg = [@"SYNQ" stringByAppendingFormat:@"%llu&%@" TCP_CLIENT_MESSAGE_END_DELIMITER, ID_to_send, plat_key];
             [client query:msg];
         }
         
@@ -760,7 +748,7 @@ void MTT_main(MTT_Core_Platform* core_platform, const void* config)
         TCP_Client* client = core_platform->net_client;
         
         @autoreleasepool {
-            NSString* msg = [@"MESG" stringByAppendingFormat:@"%s&%s", message_type.c_str(), message.c_str()];
+            NSString* msg = [@"MESG" stringByAppendingFormat:@"%s&%s" TCP_CLIENT_MESSAGE_END_DELIMITER, message_type.c_str(), message.c_str()];
             [client sendMessage: msg];
         }
     };
@@ -793,17 +781,6 @@ void MTT_main(MTT_Core_Platform* core_platform, const void* config)
         Application_Configuration_init_from_string(conf, &data_cpp_string);
         Application_Configuration_reapply(conf, (void*)core);
     };
-    
-    {
-        NSError *error = nil;
-
-        [client->async_socket connectToHost:ip_address_host onPort:port_host error:&error];
-        if (error != nil) {
-            NSLog(@"error=[%@]\n", [error localizedDescription]);
-        } else {
-            NSLog(@"client (main) success!!!!!!!!!");
-        }
-    }
 //    {
 //        NSError *error = nil;
 //
@@ -841,21 +818,10 @@ void MTT_main(MTT_Core_Platform* core_platform, const void* config)
         TCP_Client* client = core_platform->net_client_msgs;
         
         @autoreleasepool {
-            NSString* msg = [@"MESG" stringByAppendingFormat:@"%s&%s", message_type.c_str(), message.c_str()];
+            NSString* msg = [@"MESG" stringByAppendingFormat:@"%s&%s" TCP_CLIENT_MESSAGE_END_DELIMITER, message_type.c_str(), message.c_str()];
             [client sendMessage: msg];
         }
     };
-    
-    {
-        NSError *error = nil;
-
-        [net_client_msgs->async_socket connectToHost:ip_address_host onPort:(port_host + 1) error:&error];
-        if (error != nil) {
-            NSLog(@"error=[%@]\n", [error localizedDescription]);
-        } else {
-            NSLog(@"client (msgs) success!!!!!!!!!");
-        }
-    }
 }
 
 //bool WEE = false;
