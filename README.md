@@ -6,7 +6,7 @@
 - **Outreach**: please feel free to reach-out! (Use the e-mail on the website) I'm open to collaborations and conversations.
 - **Questions**: as part of outreach, I'm happy to answer questions. The best starter documentation is on the web-page.
 
-https://github.com/user-attachments/assets/1415327b-cb12-45f1-9be3-7a809f6ecab7
+https://github.com/user-attachments/assets/67dbbccf-cc90-4342-a924-95b6dbc1b93e
 
 ## Contents
 - [Materials](#materials)
